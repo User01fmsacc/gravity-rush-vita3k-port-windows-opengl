@@ -709,6 +709,18 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     FragmentProgram *fp = c.fp;
     Program *vprog = vp->prog, *fprog = fp->prog;
     const bool fp_on = c.fp_enable;
+    {
+        const char *sk = getenv("GXM_GL_SKIP_FS");
+        if (sk && *sk && fprog->hash == strtoull(sk, nullptr, 16)) {
+            static int n; if (n++ < 3) GXM_LOGI("GL skip fs %016llx", (unsigned long long)fprog->hash);
+            return GXM_OK;
+        }
+        sk = getenv("GXM_GL_SKIP_VS");
+        if (sk && *sk && vprog->hash == strtoull(sk, nullptr, 16)) {
+            static int n; if (n++ < 3) GXM_LOGI("GL skip vs %016llx", (unsigned long long)vprog->hash);
+            return GXM_OK;
+        }
+    }
     GlProg *p = get_program(vprog, fprog, fp_on);
     if (!p || !p->ok) return GXM_OK;
 

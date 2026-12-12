@@ -86,17 +86,34 @@ void destroy_target(GlRImg *r) {
     delete r;
 }
 
-GlRImg *create_color_target(uint32_t key, uint32_t vw, uint32_t vh) {
+void color_gl_format(uint32_t gfmt, grgl::GLenum *internal, grgl::GLenum *format, grgl::GLenum *type) {
+    *internal = grgl::GL_RGBA8; *format = grgl::GL_RGBA; *type = grgl::GL_UNSIGNED_BYTE;
+    switch (gfmt & 0xF1800000u) {
+    case 0xF0000000u: *internal = grgl::GL_R16F;    *format = grgl::GL_RED;  *type = grgl::GL_FLOAT; break;
+    case 0x00800000u: *internal = grgl::GL_RG16F;   *format = grgl::GL_RG;   *type = grgl::GL_FLOAT; break;
+    case 0x10800000u: *internal = grgl::GL_R32F;    *format = grgl::GL_RED;  *type = grgl::GL_FLOAT; break;
+    case 0x60800000u: *internal = grgl::GL_RGB10_A2; *format = grgl::GL_RGBA; *type = grgl::GL_UNSIGNED_INT_2_10_10_10_REV; break;
+    case 0x80800000u: *internal = grgl::GL_R8;      *format = grgl::GL_RED;  *type = grgl::GL_UNSIGNED_BYTE; break;
+    case 0xB0800000u: *internal = grgl::GL_RG8;     *format = grgl::GL_RG;   *type = grgl::GL_UNSIGNED_BYTE; break;
+    case 0x01000000u: *internal = grgl::GL_RGBA16F; *format = grgl::GL_RGBA; *type = grgl::GL_FLOAT; break;
+    case 0x11000000u: *internal = grgl::GL_RG32F;   *format = grgl::GL_RG;   *type = grgl::GL_FLOAT; break;
+    default: break;
+    }
+}
+
+GlRImg *create_color_target(uint32_t key, uint32_t vw, uint32_t vh, uint32_t gfmt) {
     GlRImg *r = new GlRImg();
-    r->key = key; r->vw = vw; r->vh = vh;
+    r->key = key; r->vw = vw; r->vh = vh; r->gfmt = gfmt;
     r->w = (uint32_t)ceilf(vw * GL.scale);
     r->h = (uint32_t)ceilf(vh * GL.scale);
     if (!r->w) r->w = 1;
     if (!r->h) r->h = 1;
+    grgl::GLenum internal, format, type;
+    color_gl_format(gfmt, &internal, &format, &type);
     grgl::glGenTextures(1, &r->tex);
     grgl::glBindTexture(grgl::GL_TEXTURE_2D, r->tex);
-    grgl::glTexImage2D(grgl::GL_TEXTURE_2D, 0, grgl::GL_RGBA8, (grgl::GLsizei)r->w, (grgl::GLsizei)r->h, 0,
-                       grgl::GL_RGBA, grgl::GL_UNSIGNED_BYTE, nullptr);
+    grgl::glTexImage2D(grgl::GL_TEXTURE_2D, 0, internal, (grgl::GLsizei)r->w, (grgl::GLsizei)r->h, 0,
+                       format, type, nullptr);
     grgl::glTexParameteri(grgl::GL_TEXTURE_2D, grgl::GL_TEXTURE_MIN_FILTER, grgl::GL_LINEAR);
     grgl::glTexParameteri(grgl::GL_TEXTURE_2D, grgl::GL_TEXTURE_MAG_FILTER, grgl::GL_LINEAR);
     grgl::glTexParameteri(grgl::GL_TEXTURE_2D, grgl::GL_TEXTURE_WRAP_S, grgl::GL_CLAMP_TO_EDGE);
@@ -136,15 +153,14 @@ GlRImg *get_color_target(const SurfaceDesc &cd) {
     auto it = s_colors.find(cd.data);
     if (it != s_colors.end()) {
         GlRImg *r = it->second;
-        if (r->vw == cd.width && r->vh == cd.height) return r;
+        if (r->vw == cd.width && r->vh == cd.height && r->gfmt == cd.format) return r;
         destroy_target(r);
         s_colors.erase(it);
     }
-    GlRImg *r = create_color_target(cd.data, cd.width, cd.height);
+    GlRImg *r = create_color_target(cd.data, cd.width, cd.height, cd.format);
     r->vstride = cd.stride ? cd.stride : cd.width;
-    r->gfmt = cd.format;
     s_colors[cd.data] = r;
-    GXM_LOGD("GL color target 0x%08x %ux%u (host %ux%u)", cd.data, cd.width, cd.height, r->w, r->h);
+    GXM_LOGI("GL color target 0x%08x %ux%u fmt=0x%08x (host %ux%u)", cd.data, cd.width, cd.height, cd.format, r->w, r->h);
     return r;
 }
 
@@ -410,6 +426,12 @@ TexBind resolve_tex(const uint32_t cw[4], bool want_cube) {
                          t.cw[0], t.cw[1], t.cw[2], t.cw[3]);
         }
         return { GL.dummy, want_cube };
+    }
+    if (env_on("GXM_GL_TEXLOG", false)) {
+        static std::unordered_map<uint32_t, int> seen;
+        if (seen[t.data]++ < 2)
+            GXM_LOGW("GL tex data=0x%08x fmt=%u %ux%u mips=%u swz=%u pal=0x%08x type=0x%08x",
+                     t.data, t.base, t.width, t.height, t.mips, t.swz, t.palette, t.type);
     }
     return { e->tex, want_cube };
 }

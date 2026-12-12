@@ -98,6 +98,51 @@ jobs:
         shell: msys2 {0}
         run: cmake --build build --target grport
 
+  gl-test-exe:
+    name: Build OpenGL standalone test (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install MinGW-w64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+      - name: Fetch SDL2 2.32.10 MinGW development files
+        shell: bash
+        run: |
+          curl -fsSL -o /tmp/SDL2.tar.gz \
+            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+          echo "83a5d74012311edc3c0d40ea6faecbe57ad692aa033fa5dc273cc937e3938ff2  /tmp/SDL2.tar.gz" | sha256sum -c -
+          mkdir -p third_party/SDL2-2.32.10
+          tar -xzf /tmp/SDL2.tar.gz -C third_party/SDL2-2.32.10 --strip-components=1
+          test -f third_party/SDL2-2.32.10/x86_64-w64-mingw32/include/SDL2/SDL.h
+      - name: Configure (GL test only)
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-gl -G Ninja \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGR_BUILD_DESKTOP=OFF -DGR_ENABLE_GXM=OFF -DGR_ENABLE_MEDIA=OFF -DGR_ENABLE_INPUT=OFF \
+            -DGR_BUILD_GL_TEST=ON
+      - name: Build gxm_gl_test
+        shell: msys2 {0}
+        run: cmake --build build-gl --target gxm_gl_test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gxm-gl-test-windows
+          path: |
+            build-gl/runtime/gxm/gl/gxm_gl_test.exe
+            build-gl/runtime/gxm/gl/SDL2.dll
+          if-no-files-found: error
+
   import-test-exe:
     name: Build importer CLI (Windows, runtime key bundle)
     runs-on: windows-2022

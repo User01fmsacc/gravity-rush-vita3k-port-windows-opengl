@@ -151,6 +151,14 @@ target_compile_definitions(rt_core PRIVATE ${GR_SUBSYS_DEFS})
 find_package(Threads REQUIRED)
 target_link_libraries(rt_core PUBLIC Threads::Threads m)
 
+# ---------------- OpenGL standalone test (plan.md Phase 3) ----------------
+# Independent of GR_RENDERER: builds a tiny SDL2 + GL core-capability test that
+# does not link rt_gxm, the Vulkan backend, or generated game code.
+option(GR_BUILD_GL_TEST "Build the standalone OpenGL backend test" OFF)
+if(GR_BUILD_GL_TEST)
+  add_subdirectory(runtime/gxm/gl)
+endif()
+
 # ---------------- desktop host ----------------
 if(GR_BUILD_DESKTOP)
   add_executable(grport desktop/main.c desktop/platform_sdl.c)

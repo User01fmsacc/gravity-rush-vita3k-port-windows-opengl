@@ -54,6 +54,14 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-ccache
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-gl-${{ github.run_id }}
+          restore-keys: ccache-gl-
 
       - name: Install Python dependencies
         shell: pwsh
@@ -151,15 +159,25 @@ jobs:
         shell: msys2 {0}
         run: |
           set -e
+          export CCACHE_DIR="$(cygpath -w "$RUNNER_TEMP/ccache")"
+          export CCACHE_MAXSIZE=6G
+          export CCACHE_SLOPPINESS=time_macros
           gen=$(cygpath -w "$GAME_GEN")
           cmake -S . -B build-gl -G Ninja \
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DGR_RENDERER=gl -DGR_GEN_DIR="$gen" -DGR_MAX_GEN_JOBS=2 \
             -DGR_BUILD_DESKTOP=ON -DGR_ENABLE_MEDIA=ON
           cmake --build build-gl --target grport -j 4
           test -f build-gl/grport.exe
+          if objdump -p build-gl/grport.exe | grep -Eiq 'libstdc\+\+|libgcc_s|libwinpthread'; then
+            echo 'grport.exe still imports a MinGW runtime DLL; the static runtime link is broken' >&2
+            objdump -p build-gl/grport.exe | grep 'DLL Name' >&2
+            exit 1
+          fi
 
       - name: Package encrypted private artifact
         shell: pwsh
@@ -168,6 +186,7 @@ jobs:
           @(
             'Private GL build of grport for an owned Gravity Rush dump.',
             'Extract with the password you set in GR_ARTIFACT_PASSWORD.',
+            'The MinGW runtime is linked statically: only SDL2.dll sits beside grport.exe.',
             'Run: set GR_SHADER_DIR=<extracted>\out_gl',
             '     grport.exe --app <PCSA00011> --eboot <eboot.bin.elf>',
             'Do not redistribute this archive or its contents.'

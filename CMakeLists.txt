@@ -174,7 +174,10 @@ if(GR_BUILD_DESKTOP)
     target_link_libraries(grport PRIVATE
       -Wl,--whole-archive rt_core ${GR_SUBSYS_LIBS} -Wl,--no-whole-archive
       ${GR_GEN_TARGET} ${SDL2_ROOT}/lib/libSDL2.dll.a)
-    target_link_libraries(grport PRIVATE -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    # Static libstdc++ is required: the executable already links a static libwinpthread, so a
+    # DLL libstdc++ would load a second winpthread implementation into the process and corrupt
+    # pthread_mutex_t objects shared between the exe and libstdc++'s condition_variable.
+    target_link_libraries(grport PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
     add_custom_command(TARGET grport POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDL2_ROOT}/bin/SDL2.dll $<TARGET_FILE_DIR:grport>)
   elseif(APPLE)

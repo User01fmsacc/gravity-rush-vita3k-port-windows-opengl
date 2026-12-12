@@ -863,6 +863,27 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
 
     grgl::GLenum mode = primitive(prim);
     grgl::GLenum itype = (idxfmt == GXM_INDEX_U32) ? grgl::GL_UNSIGNED_INT : grgl::GL_UNSIGNED_SHORT;
+    if (env_on("GXM_GL_DRAWLOG", false)) {
+        static const char *dk = getenv("GXM_GL_DRAWLOG_KEY");
+        uint32_t only = dk ? (uint32_t)strtoul(dk, nullptr, 16) : 0;
+        static int budget = 4000;
+        if ((!only || S.col->key == only) && budget-- > 0) {
+            uint32_t ta = 0, tb = 0, tc = 0, td = 0;
+            if (fp_on) {
+                TexInfo ti;
+                if (c.ftex_set[0]) { tex_parse(c.ftex[0], ti); ta = ti.data; }
+                if (c.ftex_set[1]) { tex_parse(c.ftex[1], ti); tb = ti.data; }
+                if (c.ftex_set[2]) { tex_parse(c.ftex[2], ti); tc = ti.data; }
+                if (c.ftex_set[3]) { tex_parse(c.ftex[3], ti); td = ti.data; }
+            }
+            GXM_LOGI("draw tgt=0x%08x vs=%016llx fs=%016llx prim=%u cnt=%u blend=%d cm=%x "
+                     "tex0=0x%08x tex1=0x%08x tex2=0x%08x tex3=0x%08x fbf=%d",
+                     S.col->key, (unsigned long long)vprog->hash,
+                     (unsigned long long)(fp_on ? fprog->hash : 0), prim, count,
+                     (int)blend_on, cmask, ta, tb, tc, td,
+                     (int)(fp_on && fprog->fb_fetch));
+        }
+    }
     if (vtx.empty()) grgl::glDrawElements(mode, (grgl::GLsizei)count, itype, nullptr);
     else grgl::glDrawElementsBaseVertex(mode, (grgl::GLsizei)count, itype, nullptr, -(grgl::GLint)mn);
 
@@ -938,6 +959,13 @@ bool gl_present_fb(const DisplayFB &fb) {
     GlRImg *src = gl_find_target(fb.base);
     if (!src || !src->valid) src = raw_present_target(fb);
     if (!src) return false;
+    {
+        static int pn;
+        if (++pn % 30 == 0)
+            GXM_LOGI("present base=0x%08x %ux%u pitch=%u fmt=0x%08x via=%s src=%ux%u",
+                     fb.base, fb.width, fb.height, fb.pitch, fb.pixfmt,
+                     gl_find_target(fb.base) ? "target" : "raw", src->w, src->h);
+    }
 
     int dw = 0, dh = 0;
     plat_get_drawable_size(&dw, &dh);

@@ -400,7 +400,17 @@ TexBind resolve_tex(const uint32_t cw[4], bool want_cube) {
         if (rt && rt->valid) return { rt->tex, false };
     }
     GlTex *e = texture_get(t);
-    if (!e) return { GL.dummy, want_cube };
+    if (!e) {
+        if (env_on("GXM_GL_TEXLOG", false)) {
+            static std::unordered_map<uint64_t, int> seen;
+            uint64_t k = ((uint64_t)t.data << 20) ^ ((uint64_t)t.base << 8) ^ t.width ^ ((uint64_t)t.height << 16);
+            if (seen[k]++ < 4)
+                GXM_LOGW("GL tex unresolved data=0x%08x fmt=%u %ux%u mips=%u swz=%u pal=0x%08x type=0x%08x cw=%08x,%08x,%08x,%08x",
+                         t.data, t.base, t.width, t.height, t.mips, t.swz, t.palette, t.type,
+                         t.cw[0], t.cw[1], t.cw[2], t.cw[3]);
+        }
+        return { GL.dummy, want_cube };
+    }
     return { e->tex, want_cube };
 }
 
@@ -674,7 +684,7 @@ void be_end_scene(Ctx &c, const Notif &vn, const Notif &fn) {
     if (!S.active) return;
     GlCurrent gc;
     if (S.col) {
-        if (env_on("GR_GL_WRITEBACK", false)) readback_target(S.col, S.cd.data, S.cd.stride);
+        if (env_on("GR_GL_WRITEBACK", false) && S.cd.data < 0xF0000000u) readback_target(S.col, S.cd.data, S.cd.stride);
         S.col->valid = true;
     }
     if (S.dep) S.dep->valid = true;
@@ -690,7 +700,7 @@ void be_midscene_flush(Ctx &c, const Notif &vn) {
     (void)c;
     if (!S.active) return;
     GlCurrent gc;
-    if (S.col && env_on("GR_GL_WRITEBACK", false)) readback_target(S.col, S.cd.data, S.cd.stride);
+    if (S.col && env_on("GR_GL_WRITEBACK", false) && S.cd.data < 0xF0000000u) readback_target(S.col, S.cd.data, S.cd.stride);
     if (vn.address) be_set_notification(vn.address, vn.value);
 }
 
@@ -876,9 +886,11 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     grgl::GLenum mode = primitive(prim);
     grgl::GLenum itype = (idxfmt == GXM_INDEX_U32) ? grgl::GL_UNSIGNED_INT : grgl::GL_UNSIGNED_SHORT;
     if (env_on("GXM_GL_DRAWLOG", false)) {
-        static const char *dk = getenv("GXM_GL_DRAWLOG_KEY");
+        static         const char *dk = getenv("GXM_GL_DRAWLOG_KEY");
         uint32_t only = dk ? (uint32_t)strtoul(dk, nullptr, 16) : 0;
+        const char *bn = getenv("GXM_GL_DRAWLOG_BUDGET");
         static int budget = 4000;
+        if (bn) budget = atoi(bn);
         if ((!only || S.col->key == only) && budget-- > 0) {
             uint32_t ta = 0, tb = 0, tc = 0, td = 0;
             if (fp_on) {
@@ -888,11 +900,11 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
                 if (c.ftex_set[2]) { tex_parse(c.ftex[2], ti); tc = ti.data; }
                 if (c.ftex_set[3]) { tex_parse(c.ftex[3], ti); td = ti.data; }
             }
-            GXM_LOGI("draw tgt=0x%08x vs=%016llx fs=%016llx prim=%u cnt=%u blend=%d cm=%x "
+            GXM_LOGI("draw tgt=0x%08x vs=%016llx fs=%016llx prim=%u cnt=%u blend=%d cm=%x used=0x%x "
                      "tex0=0x%08x tex1=0x%08x tex2=0x%08x tex3=0x%08x fbf=%d",
                      S.col->key, (unsigned long long)vprog->hash,
                      (unsigned long long)(fp_on ? fprog->hash : 0), prim, count,
-                     (int)blend_on, cmask, ta, tb, tc, td,
+                     (int)blend_on, cmask, fp_on ? fprog->tex_used : 0u, ta, tb, tc, td,
                      (int)(fp_on && fprog->fb_fetch));
         }
     }

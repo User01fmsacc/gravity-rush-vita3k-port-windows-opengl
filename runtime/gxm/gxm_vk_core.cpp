@@ -48,11 +48,11 @@ void begin_gpu_interval(VkCommandBuffer cb, uint32_t query) {
 }
 }
 
-GpuFrameTimingRef vk_gpu_frame_boundary() {
+GpuFrameTimingRef be_gpu_frame_boundary() {
     return V.timing_pool ? timing.boundary(V.timing_mask, V.props.limits.timestampPeriod) : nullptr;
 }
 
-void vk_gpu_frame_presented(GpuFrameTiming &frame) { timing.presented(frame); }
+void be_gpu_frame_presented(GpuFrameTiming &frame) { timing.presented(frame); }
 
 extern "C" uint64_t gxm_gpu_timing_begin() { return timing.begin(); }
 extern "C" void gxm_gpu_timing_end(uint64_t generation) { timing.end(generation); }
@@ -177,7 +177,7 @@ VkImageView vkc_make_view(VkImage img, VkFormat fmt, VkImageViewType type, VkIma
     VkImageView v = VK_NULL_HANDLE; VKCHK(vkCreateImageView(V.dev, &vi, nullptr, &v)); return v;
 }
 
-VkShaderModule vk_create_shader(const uint32_t *words, size_t bytes) {
+VkShaderModule be_create_shader(const uint32_t *words, size_t bytes) {
     if (!V.dev) return VK_NULL_HANDLE;
     VkShaderModuleCreateInfo ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; ci.codeSize = bytes; ci.pCode = words;
     VkShaderModule m = VK_NULL_HANDLE;
@@ -256,13 +256,13 @@ static void comp_main() {
     }
 }
 
-void vk_wait_serial(uint64_t s) {
+void be_wait_serial(uint64_t s) {
     if (s == 0) return;
     std::unique_lock<std::mutex> lk(V.sub_mu);
     V.done_cv.wait(lk, [&] { return V.done_serial.load() >= s || V.quit; });
 }
-bool vk_serial_done(uint64_t s) { return V.done_serial.load() >= s; }
-uint64_t vk_last_serial() { std::lock_guard<std::mutex> lk(V.sub_mu); return V.next_serial - 1; }
+bool be_serial_done(uint64_t s) { return V.done_serial.load() >= s; }
+uint64_t be_last_serial() { std::lock_guard<std::mutex> lk(V.sub_mu); return V.next_serial - 1; }
 
 /* Submit batching: the command buffers of mid-scene splits (no notification / sync object attached, nobody waits for them) are not submitted at once but queued and go out in the
  * same vkQueueSubmit as the next submit of the scene (the scene's final submit, a midscene flush ...): ~13 -> ~6 submits per frame. Guarded by V.queue_mu; slot state is only touched
@@ -331,7 +331,7 @@ bool vkc_acquire_slot() {
     V.next_slot = (s + 1) % NUM_SLOTS;
     Slot &sl = V.slots[s];
     if (sl.serial) {
-        if (!vk_serial_done(sl.serial)) { /* stall: GPU is more than NUM_SLOTS scenes behind */ uint64_t t0 = rt_time_us(); vk_wait_serial(sl.serial); g_prof.slot_us += rt_time_us() - t0; }
+        if (!be_serial_done(sl.serial)) { /* stall: GPU is more than NUM_SLOTS scenes behind */ uint64_t t0 = rt_time_us(); be_wait_serial(sl.serial); g_prof.slot_us += rt_time_us() - t0; }
     }
     vkd_slot_reset(s);
     VKCHK(vkResetCommandPool(V.dev, sl.pool, 0));
@@ -350,7 +350,7 @@ static uint64_t ring_tail() {
     uint64_t t = V.ring_head;
     for (int i = 0; i < NUM_SLOTS; i++) {
         const Slot &s = V.slots[i];
-        if ((s.recording || (s.serial && !vk_serial_done(s.serial))) && s.rb < t) t = s.rb;
+        if ((s.recording || (s.serial && !be_serial_done(s.serial))) && s.rb < t) t = s.rb;
     }
     return t;
 }
@@ -367,10 +367,10 @@ uint8_t *vkc_ring_alloc(uint64_t bytes, uint64_t align, uint64_t *out_off) {
         int oldest = -1; uint64_t ob = ~0ull;
         for (int i = 0; i < NUM_SLOTS; i++) {
             const Slot &s = V.slots[i];
-            if (!s.recording && s.serial && !vk_serial_done(s.serial) && s.rb < ob) { ob = s.rb; oldest = i; }
+            if (!s.recording && s.serial && !be_serial_done(s.serial) && s.rb < ob) { ob = s.rb; oldest = i; }
         }
         if (oldest < 0) { bool had; { std::lock_guard<std::mutex> qk(V.queue_mu); had = !g_pend.empty(); } if (had) { flush_pending(); continue; } return nullptr; }
-        { uint64_t t0 = rt_time_us(); vk_wait_serial(V.slots[oldest].serial); g_prof.ring_us += rt_time_us() - t0; }
+        { uint64_t t0 = rt_time_us(); be_wait_serial(V.slots[oldest].serial); g_prof.ring_us += rt_time_us() - t0; }
     }
     V.ring_head = p + bytes; *out_off = phys;
     return V.ring_ptr + phys;
@@ -409,12 +409,12 @@ uint64_t vkc_submit_slot(std::vector<Notification> &&notifs, std::vector<SyncObj
     return s;
 }
 
-void vk_finish() {
+void be_finish() {
     if (!V.dev) return;
     flush_pending();
     if (g_cur_slot >= 0) { /* flush what is recorded so far (outside of a render pass only) */ }
-    uint64_t s = vk_last_serial();
-    vk_wait_serial(s);
+    uint64_t s = be_last_serial();
+    be_wait_serial(s);
 }
 
 /* ================================================================================================ */
@@ -669,7 +669,7 @@ static void create_dummies() {
     vkDestroyBuffer(V.dev, stg, nullptr); gpu_free(sm);
 }
 
-bool vk_init(const SceGxmInitParamsHost &p) {
+bool be_init(const SceGxmInitParamsHost &p) {
     (void)p;
     if (V.dev) return true;
     const char *sc = getenv("GXM_SCALE"); if (!sc) sc = getenv("GR_SCALE");
@@ -720,7 +720,7 @@ static void save_pipeline_cache() {
 }
 void vk_save_pipeline_cache_if_dirty() { if (V.pipe_count != V.pipe_saved) save_pipeline_cache(); }
 
-void vk_shutdown() {
+void be_shutdown() {
     {
         std::lock_guard<std::mutex> lk(gpu_info_mu);
         gpu_status = 0;
@@ -807,7 +807,7 @@ static bool create_swapchain() {
 
 extern RImg *vkd_find_present_image(const DisplayFB &fb);
 
-bool vk_present(const DisplayFB &fb) {
+bool be_present(const DisplayFB &fb) {
     if (!V.dev) return false;
     RImg *src = vkd_find_present_image(fb);   /* takes g_be_mu: must happen before pres_mu (debug dumps take pres_mu while inside a scene) */
     std::lock_guard<std::mutex> pl(V.pres_mu);
@@ -821,7 +821,7 @@ bool vk_present(const DisplayFB &fb) {
         if (r == VK_ERROR_OUT_OF_DATE_KHR) { if (!create_swapchain()) return false; continue; }
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { GXM_LOGW("acquire failed %d", (int)r); return false; }
         int ci = V.pres_cb_next; V.pres_cb_next = (V.pres_cb_next + 1) % 4;
-        { uint64_t pw0 = rt_time_us(); if (V.pres_cb_serial[ci]) vk_wait_serial(V.pres_cb_serial[ci]); g_prof.pcbwait_us += rt_time_us() - pw0; }
+        { uint64_t pw0 = rt_time_us(); if (V.pres_cb_serial[ci]) be_wait_serial(V.pres_cb_serial[ci]); g_prof.pcbwait_us += rt_time_us() - pw0; }
         VkCommandBuffer cb = V.pres_cb[ci]; vkResetCommandBuffer(cb, 0);
         VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &bi);
         VkImage dst = V.sc.imgs[idx];

@@ -217,7 +217,8 @@ struct Ctx {
 };
 
 /* ------------------------------------------------------------------------------------------------ */
-/* Vulkan backend interface (gxm_vk.cpp)                                                             */
+/* Renderer backend: shared value types + the neutral be_* seam (see gxm_backend.h).                  */
+/* Implemented once per backend (Vulkan now, GL later); selected by GR_RENDERER.                     */
 /* ------------------------------------------------------------------------------------------------ */
 struct SurfaceDesc {                      /* decoded SceGxmColorSurface */
     uint32_t data = 0, width = 0, height = 0, stride = 0, format = 0, type = 0, gamma = 0, scale_mode = GXM_COLOR_SCALE_NONE;
@@ -228,39 +229,25 @@ struct DepthDesc {
 };
 struct Notif { uint32_t address = 0, value = 0; };
 
-bool  vk_init(const SceGxmInitParamsHost &p);  /* see below */
-void  vk_shutdown();
-bool  vk_begin_scene(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &col, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync);
-void  vk_end_scene(Ctx &c, const Notif &vn, const Notif &fn);
-void  vk_midscene_flush(Ctx &c, const Notif &vn);
-int   vk_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_t count);
-void  vk_finish();                         /* wait until all submitted GPU work finished */
-uint64_t vk_last_serial();
-void  vk_wait_serial(uint64_t s);
-bool  vk_serial_done(uint64_t s);
-struct GpuFrameTiming;
-using GpuFrameTimingRef = std::shared_ptr<GpuFrameTiming>;
-GpuFrameTimingRef vk_gpu_frame_boundary();  /* seal the producer's frame before queuing its display callback */
-void vk_gpu_frame_presented(GpuFrameTiming &frame);
+/* display framebuffer handed to the backend by sceDisplay */
+struct DisplayFB { uint32_t base = 0, pitch = 0, pixfmt = 0, width = 960, height = 544; };
+
+/* GPU timing + driver info (backend-provided, neutral names) */
 extern "C" uint64_t gxm_gpu_timing_begin();
 extern "C" void gxm_gpu_timing_end(uint64_t generation);
 /* Both outputs are required and are written only when a sample is drained. */
 extern "C" bool gxm_gpu_timing_take_ns(uint64_t generation, int64_t *span_ns, int64_t *covered_ns);
-/* 0 = Vulkan not initialized, 1 = timestamp pool unavailable, 2 = timestamps available. */
+/* 0 = not initialized, 1 = timestamp pool unavailable, 2 = timestamps available. */
 extern "C" int gxm_gpu_timing_status();
 /* Empty if unavailable. Valid until the next call on this thread or until it exits. */
 extern "C" const char *gxm_gpu_driver_name();
-void  vk_invalidate_range(uint32_t addr, uint32_t size);   /* guest memory unmapped/overwritten: drop cached textures */
-/* display */
-struct DisplayFB { uint32_t base = 0, pitch = 0, pixfmt = 0, width = 960, height = 544; };
-bool  vk_present(const DisplayFB &fb);     /* true if the swapchain accepted the present (including SUBOPTIMAL) */
-void  vk_set_notification(uint32_t addr, uint32_t value);
-void  vk_register_visibility(uint32_t buf);
+
+/* test/debug hooks implemented by the backend */
 void gxm_debug_pipeline_stats(uint32_t *total, uint32_t *failed);
 bool gxm_debug_readback(uint32_t data_addr, std::vector<uint8_t> *rgba, uint32_t *w, uint32_t *h);   /* test/debug: read back a rendered color surface (RGBA8 only) */
-VkShaderModule vk_create_shader(const uint32_t *words, size_t bytes);
-extern const char *vk_shader_dir();
-extern const uint32_t g_fallback_vs[], g_fallback_fs[]; extern const size_t g_fallback_vs_size, g_fallback_fs_size;
+
+/* neutral backend seam: the be_* entry points, one implementation per backend */
+#include "gxm_backend.h"
 
 
 /* ------------------------------------------------------------------------------------------------ */

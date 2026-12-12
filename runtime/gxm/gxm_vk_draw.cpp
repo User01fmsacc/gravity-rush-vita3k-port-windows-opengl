@@ -200,7 +200,7 @@ void vkd_complete_rec(SubmitRec &rec) {
         if (v.op == 0x00040000u && !v.cont) *dst = r; else *dst = *dst + r;
     }
 }
-void vk_set_notification(uint32_t addr, uint32_t value) { if (addr) memcpy(g_gmem + addr, &value, 4); }
+void be_set_notification(uint32_t addr, uint32_t value) { if (addr) memcpy(g_gmem + addr, &value, 4); }
 
 /* ================================================================================================ */
 /* formats / render passes / images                                                                  */
@@ -443,7 +443,7 @@ static void begin_pass(bool continued, const Scene::Rc *area = nullptr) {
 }
 
 bool vk_begin_scene_impl(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync);
-bool vk_begin_scene(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync) {
+bool be_begin_scene(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, const DepthDesc &ds, SyncObj *vsync, SyncObj *fsync) {
     wait_sync(vsync); if (fsync != vsync) wait_sync(fsync);
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     uint64_t t0 = rt_time_us(); bool r = vk_begin_scene_impl(c, rt, cd, ds, vsync, fsync); g_prof.begin_us += rt_time_us() - t0; return r;
@@ -554,7 +554,7 @@ static void end_pass_and_submit(std::vector<Notification> &&notifs, bool final_s
 }
 
 static bool is_display_target();
-void vk_end_scene(Ctx &c, const Notif &vn, const Notif &fn) {
+void be_end_scene(Ctx &c, const Notif &vn, const Notif &fn) {
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     if (S.active && g_wide_aspect > 0.0f && S.sx != S.scale && is_display_target()) g_wide_ui_full = (S.tm_seen && !S.cap_seen && !wide_ui_screen()) ? 1 : 0;   /* touch mapping: 3D screen vs centred-16:9 UI screen */
     if (!S.active) return; uint64_t t0 = rt_time_us(); struct E { uint64_t t0; ~E() { g_prof.end_us += rt_time_us() - t0; } } eg{ t0 };
@@ -566,7 +566,7 @@ void vk_end_scene(Ctx &c, const Notif &vn, const Notif &fn) {
    
 }
 
-void vk_midscene_flush(Ctx &c, const Notif &vn) {
+void be_midscene_flush(Ctx &c, const Notif &vn) {
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     (void)c;
     if (!S.active) return;
@@ -635,7 +635,7 @@ static void evict_textures(uint32_t need_bytes) {
     }
 }
 
-void vk_invalidate_range(uint32_t addr, uint32_t size) {
+void be_invalidate_range(uint32_t addr, uint32_t size) {
     if (!V.dev) return;
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     uint64_t end = (uint64_t)addr + size;
@@ -918,7 +918,7 @@ static VkFormat untyped_format(uint32_t ptype, uint32_t comps) {
 }
 
 /* exported for the shader patcher: builds the Vulkan vertex input description of a vertex program */
-void vk_build_vertex_input(VertexProgram &vp, const uint8_t *attrs_guest_ptr, uint32_t attr_count, const uint8_t *streams_guest_ptr, uint32_t stream_count) {
+void be_build_vertex_input(VertexProgram &vp, const uint8_t *attrs_guest_ptr, uint32_t attr_count, const uint8_t *streams_guest_ptr, uint32_t stream_count) {
     vp.binds.clear(); vp.attrs.clear(); vp.stream_count = stream_count;
     for (uint32_t i = 0; i < stream_count && i < GXM_MAX_STREAMS; i++) {
         uint16_t stride, src; memcpy(&stride, streams_guest_ptr + i * 4, 2); memcpy(&src, streams_guest_ptr + i * 4 + 2, 2);
@@ -1118,7 +1118,7 @@ static void predraw(Ctx &c, uint32_t idxfmt, uint32_t index_data, uint32_t count
 static thread_local bool t_ps = false; static thread_local uint32_t t_pc = 0;
 static inline uint64_t pnow() { return t_ps ? rt_time_us() : 0; }
 static inline uint64_t pd(uint64_t a, uint64_t b) { return t_ps ? (b - a) * 4 : 0; }
-int vk_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_t count) {
+int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_t count) {
     t_ps = ((++t_pc) & 3) == 0 || g_ubstat;
     uint64_t tp0 = pnow(); predraw(c, idxfmt, index_data, count); { uint64_t d = pd(tp0, pnow()); g_prof.s_ubvb += d; g_prof.draw_us += d; g_prof.pre_us += d; }
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
@@ -1564,7 +1564,7 @@ RImg *vkd_find_present_image(const DisplayFB &fb) {
     if (!fb.base) return nullptr;
     uint32_t w = fb.width ? fb.width : 960, h = fb.height ? fb.height : 544, pitch = fb.pitch ? fb.pitch : w;
     if (!V.raw_fb || V.raw_fb->w != w || V.raw_fb->h != h) {
-        if (V.raw_fb) { vk_wait_serial(vk_last_serial()); vkc_destroy_rimg_now(V.raw_fb); }
+        if (V.raw_fb) { be_wait_serial(be_last_serial()); vkc_destroy_rimg_now(V.raw_fb); }
         V.raw_fb = vkc_create_rimg(0, w, h, VK_FORMAT_R8G8B8A8_UNORM, false, false); if (!V.raw_fb) return nullptr;
         V.raw_fb->vw = w; V.raw_fb->vh = h;
     }
@@ -1573,7 +1573,7 @@ RImg *vkd_find_present_image(const DisplayFB &fb) {
     Alloc sm = gpu_alloc(rq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, true);
     vkBindBufferMemory(V.dev, stg, sm.mem, sm.off);
     for (uint32_t y = 0; y < h; y++) memcpy(sm.mapped + (uint64_t)y * w * 4, H(fb.base) + (uint64_t)y * pitch * 4, (size_t)w * 4);
-    VkCommandBuffer cb = V.pres_cb[0]; if (V.pres_cb_serial[0]) vk_wait_serial(V.pres_cb_serial[0]); vkResetCommandBuffer(cb, 0);
+    VkCommandBuffer cb = V.pres_cb[0]; if (V.pres_cb_serial[0]) be_wait_serial(V.pres_cb_serial[0]); vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &cbi);
     VkImageMemoryBarrier b; vkc_fill_image_barrier(b, V.raw_fb->img, VK_IMAGE_ASPECT_COLOR_BIT, V.raw_fb->valid ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
@@ -1594,14 +1594,14 @@ RImg *vkd_find_present_image(const DisplayFB &fb) {
 /* ================================================================================================ */
 /* debug readback (tests)                                                                            */
 bool gxm_debug_readback(uint32_t data_addr, std::vector<uint8_t> *rgba, uint32_t *w, uint32_t *h) {
-    vk_finish();
+    be_finish();
     auto it = V.colors.find(data_addr); if (it == V.colors.end()) return false;
     RImg *r = it->second; if (r->fmt != VK_FORMAT_R8G8B8A8_UNORM) return false;
     VkBuffer stg; VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO }; bi.size = (uint64_t)r->w * r->h * 4; bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     vkCreateBuffer(V.dev, &bi, nullptr, &stg); VkMemoryRequirements rq; vkGetBufferMemoryRequirements(V.dev, stg, &rq);
     Alloc sm = gpu_alloc(rq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, true); vkBindBufferMemory(V.dev, stg, sm.mem, sm.off);
     std::lock_guard<std::mutex> pl(V.pres_mu);
-    VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) vk_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
+    VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) be_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &cbi);
     VkImageMemoryBarrier b; vkc_fill_image_barrier(b, r->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
@@ -1638,7 +1638,7 @@ void gxm_debug_dump_targets(uint64_t frame_no) {
         const char *d = getenv("GXM_DUMP_DIR"); dir = d ? d : "gxm_dump";
     }
     static uint64_t last = ~0ull; if (frame_no == last || std::find(list.begin(), list.end(), frame_no) == list.end()) return; last = frame_no;
-    vk_finish();
+    be_finish();
     float hdr_scale = getenv("GXM_DUMP_SCALE") ? (float)atof(getenv("GXM_DUMP_SCALE")) : 1.0f;
     for (auto &kv : V.depths) {   /* depth buffers: grayscale of the depth aspect, with min/max */
         RImg *r = kv.second; if (!r->valid || (r->fmt != VK_FORMAT_D32_SFLOAT && r->fmt != VK_FORMAT_D32_SFLOAT_S8_UINT)) continue;
@@ -1646,7 +1646,7 @@ void gxm_debug_dump_targets(uint64_t frame_no) {
         vkCreateBuffer(V.dev, &bi, nullptr, &stg); VkMemoryRequirements rq; vkGetBufferMemoryRequirements(V.dev, stg, &rq);
         Alloc sm = gpu_alloc(rq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, true); vkBindBufferMemory(V.dev, stg, sm.mem, sm.off);
         std::lock_guard<std::mutex> pl(V.pres_mu);
-        VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) vk_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
+        VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) be_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
         VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &cbi);
         VkImageAspectFlags all = VK_IMAGE_ASPECT_DEPTH_BIT | (r->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
         VkImageMemoryBarrier b; vkc_fill_image_barrier(b, r->img, all, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -1677,7 +1677,7 @@ void gxm_debug_dump_targets(uint64_t frame_no) {
         vkCreateBuffer(V.dev, &bi, nullptr, &stg); VkMemoryRequirements rq; vkGetBufferMemoryRequirements(V.dev, stg, &rq);
         Alloc sm = gpu_alloc(rq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, true); vkBindBufferMemory(V.dev, stg, sm.mem, sm.off);
         std::lock_guard<std::mutex> pl(V.pres_mu);
-        VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) vk_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
+        VkCommandBuffer cb = V.pres_cb[1]; if (V.pres_cb_serial[1]) be_wait_serial(V.pres_cb_serial[1]); vkResetCommandBuffer(cb, 0);
         VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; vkBeginCommandBuffer(cb, &cbi);
         VkImageMemoryBarrier b; vkc_fill_image_barrier(b, r->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         if (!r->valid) b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;

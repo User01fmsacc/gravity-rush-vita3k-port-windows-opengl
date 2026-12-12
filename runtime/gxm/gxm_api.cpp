@@ -3,7 +3,7 @@
 #include "gxm_nids.h"
 #include <chrono>
 
-extern void vk_build_vertex_input(VertexProgram &vp, const uint8_t *attrs, uint32_t attr_count, const uint8_t *streams, uint32_t stream_count);
+extern void be_build_vertex_input(VertexProgram &vp, const uint8_t *attrs, uint32_t attr_count, const uint8_t *streams, uint32_t stream_count);
 
 /* ------------------------------------------------------------------------------------------------ */
 /* guest handle table                                                                                */
@@ -50,7 +50,7 @@ static void x_sceGxmInitialize(GuestCtx *c) {
     if (!p) { RET(GXM_ERR_INVALID_POINTER); return; }
     G.init.flags = R32(c, p); G.init.max_pending = R32(c, p + 4); G.init.callback = R32(c, p + 8); G.init.cb_data_size = R32(c, p + 12); G.init.param_buf_size = R32(c, p + 16);
     if (G.init.max_pending == 0) G.init.max_pending = 2;
-    if (!vk_init(G.init)) { GXM_LOGE("Vulkan init failed"); RET(GXM_ERR_UNSUPPORTED); return; }
+    if (!be_init(G.init)) { GXM_LOGE("Vulkan init failed"); RET(GXM_ERR_UNSUPPORTED); return; }
     G.notif_region = rt_galloc(0x10000, 64); memset(H(G.notif_region), 0, 0x10000);
     display_init();
     G.initialized = true;
@@ -59,7 +59,7 @@ static void x_sceGxmInitialize(GuestCtx *c) {
 }
 static void x_sceGxmTerminate(GuestCtx *c) {
     if (!G.initialized) { RET(GXM_ERR_UNINITIALIZED); return; }
-    vk_finish(); display_shutdown(); G.initialized = false; RET(0);
+    be_finish(); display_shutdown(); G.initialized = false; RET(0);
 }
 
 static std::map<uint32_t, uint32_t> s_maps;
@@ -67,7 +67,7 @@ static void x_sceGxmMapMemory(GuestCtx *c) { std::lock_guard<std::mutex> lk(s_hm
 static void x_sceGxmUnmapMemory(GuestCtx *c) {
     uint32_t base = ARG(0), size = 0;
     { std::lock_guard<std::mutex> lk(s_hmu); auto it = s_maps.find(base); if (it != s_maps.end()) { size = it->second; s_maps.erase(it); } }
-    if (size && G.initialized) vk_invalidate_range(base, size);
+    if (size && G.initialized) be_invalidate_range(base, size);
     RET(0);
 }
 static void x_sceGxmMapVertexUsseMemory(GuestCtx *c) { if (ARG(2)) W32(c, ARG(2), ARG(0) & 0x0FFFFFFFu); RET(0); }
@@ -149,7 +149,7 @@ static void x_sceGxmBeginScene(GuestCtx *c) {
     }
     read_depth(c, ARG(7), dd);
     cx->fp_enable = true;
-    if (!vk_begin_scene(*cx, rt, cd, dd, vs, fs)) { RET(GXM_ERR_DRIVER); return; }
+    if (!be_begin_scene(*cx, rt, cd, dd, vs, fs)) { RET(GXM_ERR_DRIVER); return; }
     RET(0);
 }
 static void x_sceGxmEndScene(GuestCtx *c) {
@@ -158,9 +158,9 @@ static void x_sceGxmEndScene(GuestCtx *c) {
     Notif vn, fn;
     if (ARG(1)) { vn.address = R32(c, ARG(1)); vn.value = R32(c, ARG(1) + 4); }
     if (ARG(2)) { fn.address = R32(c, ARG(2)); fn.value = R32(c, ARG(2) + 4); }
-    vk_end_scene(*cx, vn, fn); RET(0);
+    be_end_scene(*cx, vn, fn); RET(0);
 }
-static void x_sceGxmFinish(GuestCtx *c) { (void)c; vk_finish(); }
+static void x_sceGxmFinish(GuestCtx *c) { (void)c; be_finish(); }
 static void x_sceGxmGetNotificationRegion(GuestCtx *c) { RET(G.notif_region); }
 static void x_sceGxmNotificationWait(GuestCtx *c) {
     uint32_t n = ARG(0); if (!n) { RET(GXM_ERR_INVALID_POINTER); return; }
@@ -217,7 +217,7 @@ static void x_sceGxmSetVisibilityBuffer(GuestCtx *c) { Ctx *cx = CTXARG(0); if (
 
 static void x_sceGxmDraw(GuestCtx *c) {
     Ctx *cx = CTXARG(0); if (!cx) { RET(GXM_ERR_INVALID_POINTER); return; }
-    RET(vk_draw(*cx, ARG(1), ARG(2), ARG(3), ARG(4)));
+    RET(be_draw(*cx, ARG(1), ARG(2), ARG(3), ARG(4)));
 }
 
 static int reserve_default(GuestCtx *c, bool frag) {
@@ -345,7 +345,7 @@ static void x_sceGxmShaderPatcherCreateVertexProgram(GuestCtx *c) {
     if (!pr || !out) { RET(GXM_ERR_INVALID_POINTER); return; }
     VertexProgram *vp = new VertexProgram(); vp->prog = pr; vp->id = s_prog_ids++;
     uint32_t na = ARG(3), ns = ARG(5);
-    vk_build_vertex_input(*vp, ARG(2) ? H(ARG(2)) : nullptr, ARG(2) ? na : 0, ARG(4) ? H(ARG(4)) : nullptr, ARG(4) ? ns : 0);
+    be_build_vertex_input(*vp, ARG(2) ? H(ARG(2)) : nullptr, ARG(2) ? na : 0, ARG(4) ? H(ARG(4)) : nullptr, ARG(4) ? ns : 0);
     uint32_t hv = new_handle(vp, HT_VP); if (!hv) { delete vp; RET(GXM_ERR_OUT_OF_MEMORY); return; }
     W32(c, out, hv); RET(0);
 }

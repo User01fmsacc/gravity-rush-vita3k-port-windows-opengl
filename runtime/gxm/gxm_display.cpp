@@ -86,8 +86,8 @@ void display_set_framebuf(GuestCtx *c, uint32_t fb_guest, uint32_t sync) {
     if (!fb.base) return;
     uint64_t t0 = rt_time_us();
     s_last_set_vc.store(display_vcount());       /* time of the call, before the (possibly slow) present */
-    if (vk_present(fb) && callback_gpu_frame) {
-        vk_gpu_frame_presented(*callback_gpu_frame);
+    if (be_present(fb) && callback_gpu_frame) {
+        be_gpu_frame_presented(*callback_gpu_frame);
         callback_gpu_frame.reset();
     }
     g_present_us += rt_time_us() - t0;
@@ -103,7 +103,7 @@ static void display_thread(GuestCtx *c) {
             if (s_quit && dq.empty()) break;
             e = std::move(dq.front());  /* retain its queue slot until the callback returns */
         }
-        if (e.nw) { uint64_t s; { std::lock_guard<std::mutex> lk(e.nw->mu); s = e.nw->gpu_serial; } if (s) { uint64_t g0 = rt_time_us(); vk_wait_serial(s); g_gpuwait_us += rt_time_us() - g0; } }
+        if (e.nw) { uint64_t s; { std::lock_guard<std::mutex> lk(e.nw->mu); s = e.nw->gpu_serial; } if (s) { uint64_t g0 = rt_time_us(); be_wait_serial(s); g_gpuwait_us += rt_time_us() - g0; } }
         {
             uint64_t t0 = rt_time_us();
             /* Only SetFrameBuf on this callback thread can consume this entry's frame. */
@@ -146,7 +146,7 @@ void display_add_entry(SyncObj *old_buf, SyncObj *new_buf, uint32_t data_guest) 
     e.data = buf;
     if (old_buf) { std::lock_guard<std::mutex> l2(old_buf->mu); old_buf->linked = true; }
     if (new_buf) { std::lock_guard<std::mutex> l2(new_buf->mu); new_buf->linked = true; new_buf->released = false; }
-    e.gpu_frame = vk_gpu_frame_boundary();
+    e.gpu_frame = be_gpu_frame_boundary();
     dq.push_back(std::move(e));
     lk.unlock(); dq_cv.notify_all();
 }

@@ -30,7 +30,7 @@ const GxpParam *gxp_param(const GxpHeader *h, uint32_t i) {
 static bool file_exists(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0; }
 #endif
 
-const char *vk_shader_dir() {
+const char *be_shader_dir() {
 #ifdef GR_ANDROID_BOOTSTRAP
     return getenv("GR_SHADER_DIR");  // Set to the prepared cache after reading launcher settings.
 #else
@@ -111,14 +111,14 @@ Program *gxp_register(uint32_t guest_addr) {
 
     /* SPIR-V module */
     char name[64]; snprintf(name, sizeof name, "%016llx", (unsigned long long)pr->hash);
-    std::string path = std::string(vk_shader_dir()) + "/" + name + ".spv";
+    std::string path = std::string(be_shader_dir()) + "/" + name + ".spv";
     std::vector<uint8_t> spv; GXM_LOGD("loading %s", path.c_str());
     if (read_file(path, spv) && spv.size() >= 20 && (spv.size() & 3) == 0) {
-        pr->module = vk_create_shader((const uint32_t *)spv.data(), spv.size());
+        pr->module = be_create_shader((const uint32_t *)spv.data(), spv.size());
     }
     {   /* reflection sidecar: fb_fetch (fragment) and the exact size of memory-read uniform buffers (skinning palettes etc., both stages) */
         std::vector<uint8_t> js;
-        if (read_file(std::string(vk_shader_dir()) + "/" + name + ".json", js)) {
+        if (read_file(std::string(be_shader_dir()) + "/" + name + ".json", js)) {
             std::string t((const char *)js.data(), js.size());
             if (pr->fragment) {
                 size_t k = t.find("\"fb_fetch\"");

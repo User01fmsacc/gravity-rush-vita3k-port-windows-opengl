@@ -16,6 +16,14 @@
 #include <cstring>
 #include <string>
 
+#if defined(_WIN32)
+/* Opt-in to the discrete GPU on Optimus laptops (plan.md D5). */
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 static SDL_Window *g_win = nullptr;
 static SDL_GLContext g_ctx = nullptr;
 static std::string g_shader_dir;

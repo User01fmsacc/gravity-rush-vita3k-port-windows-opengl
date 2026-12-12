@@ -32,6 +32,18 @@ downloadable Windows executable. To try it, follow the
 The Linux PC builder, including the WSL 2 route, produces Android import ZIPs
 only and is not the desktop host.
 
+### OpenGL backend (2026-12-12)
+
+`GR_RENDERER=gl` is buildable from source and has a neutral-seam test. CI
+builds `rt_gxm` (Linux) and `grport.exe` (MinGW) with the GL backend, and the
+standalone `gxm_gl_seam_test` drives `be_init` → scene → indexed draw with a
+ring-SSBO uniform buffer → RGBA8 readback. On the Phase 0 machine (GeForce
+GT 525M, NVIDIA 391.35, GL 4.4.0 core) the seam test reports
+`SEAM_PIXEL: 64 127 191 255` / `GL_SEAM PASS`; all 617 translated GL shaders
+also compile on that driver. Running the full game on the GL path is not yet
+verified, and RT-as-texture feedback still relies on driver behaviour where the
+Vulkan backend splits passes.
+
 ## Bootstrap 0.3.9
 
 Android version code 12. The game build shares function discovery between

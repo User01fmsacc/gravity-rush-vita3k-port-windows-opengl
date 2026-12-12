@@ -9,7 +9,7 @@ Use an owned *Gravity Rush* PCSA00011 01.01 dump. The executable is the decrypte
 | Standard Android | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, distinct 30 fps and stage-2 60 fps game libraries, translated shaders, and the key-bearing importer. |
 | Offline Android bootstrap | ARM64, Android 10 or newer, Vulkan 1.1 | Native runtime, key-free PKG importer, Python/Capstone, Clang/lld, glslang, and build scripts. No Vita keys or game-derived output. |
 | Experimental macOS bootstrap | Apple Silicon; OS minimum depends on the bundled tools; Xcode Command Line Tools | `gravity-rush-macos-arm64.dmg` with a first-run launcher. No Vita keys, game data, game code, or translated game shaders. |
-| Experimental Windows desktop | x86-64 Windows, Vulkan; build with MinGW-w64 and SDL2 | `grport.exe` from a local build. Requires generated game code, translated shaders, and the owned decrypted game files. No prebuilt Windows release. |
+| Experimental Windows desktop | x86-64 Windows, Vulkan or OpenGL 4.4+; build with MinGW-w64 and SDL2 | `grport.exe` from a local build. Requires generated game code, translated shaders, and the owned decrypted game files. No prebuilt Windows release. |
 
 The APK builds have separate app IDs. The standard APK contains private material and must stay private. Only audited key-free bootstraps are eligible for public binary releases. Drafts are not public downloads.
 
@@ -325,6 +325,37 @@ the original `args.txt`. CMake copies `SDL2.dll` next to the executable. The
 default shader directory is the checkout's `shadertool/out/`; override it with
 `GR_SHADER_DIR` if needed. A successful build with the empty function-table
 stub does not mean the game can launch.
+
+### OpenGL backend (no Vulkan driver)
+
+`GR_RENDERER=gl` builds the same `grport.exe` against OpenGL 4.4+ instead of
+Vulkan. Generate the GL shader text first (the Vulkan SPIR-V output stays in
+`out/`; the reflection JSON is shared):
+
+```sh
+(cd shadertool && GLSLANG="$glslang" python build_all.py --target gl)   # out_gl/
+```
+
+Then configure and build:
+
+```powershell
+cmake -S . -B build-gl -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGR_GEN_DIR=gen -DGR_MAX_GEN_JOBS=2 -DGR_RENDERER=gl
+cmake --build build-gl --target grport
+$env:GR_SHADER_DIR = "C:\path\to\gravity-rush-recomp\shadertool\out_gl"
+.\build-gl\grport.exe --app C:\path\to\PCSA00011 --eboot C:\path\to\eboot.bin.elf
+```
+
+`GR_SHADER_DIR` is required when the executable was built on another machine
+(the baked default path points at the build checkout). Useful environment
+overrides: `GXM_SCALE`/`GR_SCALE` (render scale, default 1.0), `GR_GL_FLIP_Y=1`
+or `GR_GL_PRESENT_FLIP=0` if the display orientation is wrong,
+`GR_GL_WRITEBACK=1` to copy color targets back to guest memory (debug only).
+
+Without the game or generated code, `-DGR_BUILD_GL_TEST=ON
+-DGR_BUILD_GL_SEAM_TEST=ON` builds `gxm_gl_test` (driver gate) and
+`gxm_gl_seam_test` (be_init → scene → draw with SSBO/UB → readback). The seam
+test passes on the Phase 0 machine (GeForce GT 525M, GL 4.4.0) with
+`SEAM_PIXEL: 64 127 191 255` and `GL_SEAM PASS`.
 
 ## Signing, verification, and CI
 

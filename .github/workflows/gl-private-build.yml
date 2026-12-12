@@ -101,23 +101,25 @@ jobs:
           GR_GRKEYS_B64: ${{ secrets.GR_GRKEYS_B64 }}
 
       - name: Build importer and decrypt the PKG
+        shell: msys2 {0}
+        run: |
+          set -e
+          mkdir -p build-tools
+          gcc -O2 -std=c11 -static -DGR_IMPORT_USER_KEYS=1 \
+            -I android/app/src/main/cpp/import \
+            android/tools/import_test.c \
+            android/app/src/main/cpp/import/gr_import.c \
+            android/app/src/main/cpp/import/gr_crypto.c \
+            -o build-tools/import_test.exe
+          mkdir -p "$RUNNER_TEMP/game"
+          ./build-tools/import_test.exe "$RUNNER_TEMP/game.pkg" "$RUNNER_TEMP/license.bin" "$RUNNER_TEMP/game" "$RUNNER_TEMP/keys.grkeys"
+          rm -f "$RUNNER_TEMP/game.pkg" "$RUNNER_TEMP/license.bin" "$RUNNER_TEMP/keys.grkeys"
+
+      - name: Validate imported layout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force build-tools | Out-Null
-          $gcc = 'C:\msys64\mingw64\bin\gcc.exe'
-          & $gcc -O2 -std=c11 -static -DGR_IMPORT_USER_KEYS=1 `
-            -I android/app/src/main/cpp/import `
-            android/tools/import_test.c `
-            android/app/src/main/cpp/import/gr_import.c `
-            android/app/src/main/cpp/import/gr_crypto.c `
-            -o build-tools/import_test.exe
-          if ($LASTEXITCODE) { throw 'importer build failed' }
           $game = "$env:RUNNER_TEMP/game"
-          New-Item -ItemType Directory -Force $game | Out-Null
-          & .\build-tools\import_test.exe "$env:RUNNER_TEMP/game.pkg" "$env:RUNNER_TEMP/license.bin" $game "$env:RUNNER_TEMP/keys.grkeys"
-          if ($LASTEXITCODE) { throw "import failed: $LASTEXITCODE" }
-          Remove-Item -Force "$env:RUNNER_TEMP/game.pkg","$env:RUNNER_TEMP/license.bin","$env:RUNNER_TEMP/keys.grkeys"
           $elf = Get-ChildItem $game -Recurse -Filter eboot.bin.elf | Select-Object -First 1
           $psarc = Get-ChildItem $game -Recurse -Filter Gravite.psarc | Select-Object -First 1
           $argsTxt = Get-ChildItem $game -Recurse -Filter args.txt | Select-Object -First 1

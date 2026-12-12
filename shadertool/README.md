@@ -109,7 +109,7 @@ Differences from the Vulkan module: the uniform ring is `layout(std430, binding 
 default-block uniforms `ub_base[16], fb, zv[, yv]` set per draw; `gl_VertexIndex/InstanceIndex` become
 `gl_VertexID/gl_InstanceID`; `fb_fetch` reads a `sampler2D fb_tex` at reserved binding 64 with
 `texelFetch(fb_tex, ivec2(gl_FragCoord.xy), 0)` (texture-barrier path, no `subpassInput`). See SHADER_ABI.md §11.
-Offline `glslang -G` is a best-effort check; the authoritative compile is on the target driver.
+Offline `glslang` (desktop-GLSL mode, no `-G`) is a best-effort check; the authoritative compile is on the target driver.
 
 ## 5. Cache format
 `out/` (all keyed by the 16-hex-digit FNV hash):

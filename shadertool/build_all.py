@@ -56,15 +56,14 @@ def one_gl(path):
     gl = f'{HERE}/out_gl/{h}.{ext}.glsl'
     open(gl, 'w').write(src)
     rec['glsl'] = os.path.basename(gl)
-    # Best-effort offline check with glslang's OpenGL SPIR-V path; authoritative
-    # compilation is on the target driver (plan Phase 2 acceptance).
+    # Best-effort offline syntax check with glslang's desktop-GLSL mode (no
+    # -V/-G): plain default-block uniforms are valid for the GL driver but are
+    # rejected by the SPIR-V paths, so do not use -G here. The authoritative
+    # compile is on the target driver (plan Phase 2 acceptance).
     if os.path.isfile(GLSLANG):
-        tmp = f'{HERE}/out_gl/{h}.{ext}.spv'
-        r = subprocess.run([GLSLANG, '-G', '-S', ext, '-o', tmp, gl], capture_output=True, text=True)
-        try: os.remove(tmp)
-        except OSError: pass
+        r = subprocess.run([GLSLANG, '-S', ext, gl], capture_output=True, text=True)
         if r.returncode != 0:
-            rec['error'] = 'glslang -G: ' + (r.stdout + r.stderr)[:400]
+            rec['error'] = 'glslang: ' + (r.stdout + r.stderr)[:400]
             return rec
     rec.update(ok=True, stage=stage)
     return rec

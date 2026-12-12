@@ -98,6 +98,37 @@ jobs:
         shell: msys2 {0}
         run: cmake --build build --target grport
 
+  import-test-exe:
+    name: Build importer CLI (Windows, runtime key bundle)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install MinGW-w64 gcc
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Build import_test.exe (no keys embedded)
+        shell: msys2 {0}
+        run: |
+          mkdir -p build-tools
+          gcc -O2 -std=c11 -static -DGR_IMPORT_USER_KEYS=1 \
+            -I android/app/src/main/cpp/import \
+            android/tools/import_test.c \
+            android/app/src/main/cpp/import/gr_import.c \
+            android/app/src/main/cpp/import/gr_crypto.c \
+            -o build-tools/import_test.exe
+          ./build-tools/import_test.exe || test $? -eq 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: import-test-windows
+          path: build-tools/import_test.exe
+          if-no-files-found: error
+
   shadertool-syntax:
     name: shadertool Python (syntax + GL emitter import)
     runs-on: ubuntu-24.04

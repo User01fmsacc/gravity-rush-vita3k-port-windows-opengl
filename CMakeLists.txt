@@ -154,6 +154,7 @@ target_link_libraries(rt_core PUBLIC Threads::Threads m)
 # Independent of GR_RENDERER: builds a tiny SDL2 + GL core-capability test that
 # does not link rt_gxm, the Vulkan backend, or generated game code.
 option(GR_BUILD_GL_TEST "Build the standalone OpenGL backend test" OFF)
+option(GR_BUILD_GL_SEAM_TEST "Build the OpenGL backend seam test (needs Vulkan-Headers for types)" OFF)
 if(GR_BUILD_GL_TEST)
   add_subdirectory(runtime/gxm/gl)
 endif()

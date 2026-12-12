@@ -161,6 +161,13 @@ jobs:
       - name: Build grport (OpenGL)
         shell: msys2 {0}
         run: cmake --build build-glport --target grport
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grport-gl-windows
+          path: |
+            build-glport/grport.exe
+            build-glport/SDL2.dll
+          if-no-files-found: error
 
   gl-test-exe:
     name: Build OpenGL standalone test (Windows)
@@ -179,6 +186,10 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
+      - name: Fetch pinned Vulkan headers (types only for the seam test)
+        shell: bash
+        run: |
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
       - name: Fetch SDL2 2.32.10 MinGW development files
         shell: bash
         run: |
@@ -195,15 +206,18 @@ jobs:
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DGR_BUILD_DESKTOP=OFF -DGR_ENABLE_GXM=OFF -DGR_ENABLE_MEDIA=OFF -DGR_ENABLE_INPUT=OFF \
-            -DGR_BUILD_GL_TEST=ON
-      - name: Build gxm_gl_test
+            -DGR_BUILD_GL_TEST=ON -DGR_BUILD_GL_SEAM_TEST=ON
+      - name: Build gxm_gl_test and gxm_gl_seam_test
         shell: msys2 {0}
-        run: cmake --build build-gl --target gxm_gl_test
+        run: |
+          cmake --build build-gl --target gxm_gl_test
+          cmake --build build-gl --target gxm_gl_seam_test
       - uses: actions/upload-artifact@v4
         with:
           name: gxm-gl-test-windows
           path: |
             build-gl/runtime/gxm/gl/gxm_gl_test.exe
+            build-gl/runtime/gxm/gl/gxm_gl_seam_test.exe
             build-gl/runtime/gxm/gl/SDL2.dll
           if-no-files-found: error
 

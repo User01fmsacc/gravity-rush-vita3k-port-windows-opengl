@@ -24,6 +24,7 @@ struct GlS {
 };
 
 extern GlS &GL;
+extern std::recursive_mutex g_be_mu;   /* GL backend caches are shared: held during every scene/draw call */
 
 /* draw side (gxm_gl_draw.cpp) */
 GlRImg *gl_find_target(uint32_t key);

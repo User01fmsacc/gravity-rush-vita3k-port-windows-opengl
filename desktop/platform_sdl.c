@@ -213,20 +213,36 @@ int plat_surface_generation(void) { return 0; }
 
 /* ---- OpenGL ---- */
 #ifdef GR_RENDERER_GL
-void *plat_gl_context(void) {
-    if (g_gl_ctx) return g_gl_ctx;
-    if (!g_win) return NULL;
-    g_gl_ctx = SDL_GL_CreateContext(g_win);
+/* The shared context is never left current between backend calls: WGL allows a context to be
+ * current on one thread only, and the guest compiles shaders/draws on DrawThread while the
+ * display queue presents on its own thread. Backend entry points are serialized by g_be_mu, so
+ * each one acquires the context on its thread, does its GL work, then releases it. */
+static __thread int t_gl_depth;
+
+int plat_gl_acquire(void) {
+    if (t_gl_depth > 0) { t_gl_depth++; return 0; }
+    if (!g_win) return -1;
     if (!g_gl_ctx) {
-        fprintf(stderr, "SDL_GL_CreateContext failed: %s\n", SDL_GetError());
-        return NULL;
+        g_gl_ctx = SDL_GL_CreateContext(g_win);
+        if (!g_gl_ctx) {
+            fprintf(stderr, "SDL_GL_CreateContext failed: %s\n", SDL_GetError());
+            return -1;
+        }
+        SDL_GL_SetSwapInterval(1);
     }
     if (SDL_GL_MakeCurrent(g_win, g_gl_ctx) != 0) {
         fprintf(stderr, "SDL_GL_MakeCurrent failed: %s\n", SDL_GetError());
-        SDL_GL_DeleteContext(g_gl_ctx); g_gl_ctx = NULL;
-        return NULL;
+        return -1;
     }
-    SDL_GL_SetSwapInterval(1);
+    t_gl_depth = 1;
+    return 0;
+}
+void plat_gl_release(void) {
+    if (t_gl_depth <= 0) return;
+    if (--t_gl_depth == 0 && g_win) SDL_GL_MakeCurrent(g_win, NULL);
+}
+void *plat_gl_context(void) {
+    if (plat_gl_acquire() != 0) return NULL;
     return g_gl_ctx;
 }
 void *plat_gl_getproc(const char *name) { return (void *)SDL_GL_GetProcAddress(name); }
@@ -235,6 +251,8 @@ void plat_gl_swap(void) { if (g_win) SDL_GL_SwapWindow(g_win); }
 void *plat_gl_context(void) { return NULL; }
 void *plat_gl_getproc(const char *name) { (void)name; return NULL; }
 void plat_gl_swap(void) {}
+int   plat_gl_acquire(void) { return -1; }
+void  plat_gl_release(void) {}
 #endif
 
 /* ---- input ---- */

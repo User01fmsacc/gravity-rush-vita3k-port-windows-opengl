@@ -639,6 +639,7 @@ bool be_begin_scene(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, co
     (void)rt;
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     if (!GL.ready || !cd.width || !cd.height) return false;
+    GlCurrent gc;
     S = GlScene();
     S.vsync = vsync; S.fsync = fsync;
     S.vw = cd.width; S.vh = cd.height; S.scale = GL.scale;
@@ -671,6 +672,7 @@ bool be_begin_scene(Ctx &c, const RenderTargetObj *rt, const SurfaceDesc &cd, co
 void be_end_scene(Ctx &c, const Notif &vn, const Notif &fn) {
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     if (!S.active) return;
+    GlCurrent gc;
     if (S.col) {
         if (env_on("GR_GL_WRITEBACK", false)) readback_target(S.col, S.cd.data, S.cd.stride);
         S.col->valid = true;
@@ -687,6 +689,7 @@ void be_midscene_flush(Ctx &c, const Notif &vn) {
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     (void)c;
     if (!S.active) return;
+    GlCurrent gc;
     if (S.col && env_on("GR_GL_WRITEBACK", false)) readback_target(S.col, S.cd.data, S.cd.stride);
     if (vn.address) be_set_notification(vn.address, vn.value);
 }
@@ -700,6 +703,7 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     if (!c.vp || !c.fp) return GXM_ERR_NULL_PROGRAM;
     if (!count) return GXM_OK;
     if (!index_data) return GXM_ERR_INVALID_POINTER;
+    GlCurrent gc;
 
     VertexProgram *vp = c.vp;
     FragmentProgram *fp = c.fp;
@@ -856,6 +860,7 @@ bool gl_debug_readback_impl(uint32_t data_addr, std::vector<uint8_t> *rgba, uint
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     auto it = s_colors.find(data_addr);
     if (it == s_colors.end() || !it->second->valid) return false;
+    GlCurrent gc;
     GlRImg *r = it->second;
     grgl::glFinish();
     std::vector<uint8_t> tmp((size_t)r->w * r->h * 4);

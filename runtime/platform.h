@@ -38,6 +38,12 @@ int  plat_surface_generation(void);   /* increments when the surface was lost/re
 void *plat_gl_context(void);
 void *plat_gl_getproc(const char *name);
 void  plat_gl_swap(void);
+/* GL backends are called from several guest threads (draw/scene/display). A WGL context can
+ * only be current on one thread at a time, so every backend entry point balances these:
+ * acquire makes the shared context current on the caller (reference counted per thread),
+ * release detaches it when the outermost call returns. Backend calls are serialized by g_be_mu. */
+int   plat_gl_acquire(void);
+void  plat_gl_release(void);
 
 /* ---- input snapshot ---- */
 /* Vita button bits (SceCtrl) */

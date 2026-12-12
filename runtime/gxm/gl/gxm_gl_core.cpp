@@ -97,12 +97,15 @@ bool be_init(const SceGxmInitParamsHost &p) {
     grgl::glBindBuffer(grgl::GL_ARRAY_BUFFER, GL.vbo);
     grgl::glBindBuffer(grgl::GL_ELEMENT_ARRAY_BUFFER, GL.ibo);
 
+    plat_gl_release();   /* backend calls acquire on whichever guest thread issues them */
     GL.ready = true;
     return true;
 }
 
 void be_shutdown() {
     if (!GL.ready) return;
+    std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
     grgl::glFinish();
     gl_shutdown();
     grgl::glBindVertexArray(0);
@@ -122,18 +125,27 @@ void be_shutdown() {
 /* ================================================================================================ */
 /* serials: one GL context; waits are a glFinish                                                 */
 /* ================================================================================================ */
-void be_finish() { if (GL.ready) grgl::glFinish(); }
+void be_finish() {
+    if (!GL.ready) return;
+    std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
+    grgl::glFinish();
+}
 uint64_t be_last_serial() { std::lock_guard<std::mutex> lk(g_ser_mu); return g_next_serial - 1; }
 void be_wait_serial(uint64_t s) {
     if (s == 0 || !GL.ready) return;
+    std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
     grgl::glFinish();
-    std::lock_guard<std::mutex> lk(g_ser_mu);
+    std::lock_guard<std::mutex> lk2(g_ser_mu);
     if (s > g_done_serial) g_done_serial = s;
 }
 bool be_serial_done(uint64_t s) {
     if (s == 0 || !GL.ready) return true;
+    std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
     grgl::glFinish();
-    std::lock_guard<std::mutex> lk(g_ser_mu);
+    std::lock_guard<std::mutex> lk2(g_ser_mu);
     if (s > g_done_serial) g_done_serial = s;
     return true;
 }
@@ -151,6 +163,8 @@ extern "C" int gxm_gpu_timing_status() { return 0; }
 extern "C" const char *gxm_gpu_driver_name() {
     static thread_local char name[256];
     if (!GL.ready) { name[0] = 0; return name; }
+    std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
     const char *r = (const char *)grgl::glGetString(grgl::GL_RENDERER);
     snprintf(name, sizeof name, "%s", r ? r : "OpenGL");
     return name;
@@ -179,6 +193,7 @@ void be_register_visibility(uint32_t buf) { (void)buf; }
 void be_invalidate_range(uint32_t addr, uint32_t size) {
     if (!GL.ready) return;
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
+    GlCurrent gc;
     gl_invalidate_range(addr, size);
 }
 
@@ -188,6 +203,7 @@ void be_invalidate_range(uint32_t addr, uint32_t size) {
 bool be_present(const DisplayFB &fb) {
     std::lock_guard<std::recursive_mutex> lk(g_be_mu);
     if (!GL.ready) return false;
+    GlCurrent gc;
     return gl_present_fb(fb);
 }
 

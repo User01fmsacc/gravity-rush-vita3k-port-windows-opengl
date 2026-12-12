@@ -33,13 +33,22 @@ const char *be_shader_dir() { return g_shader_dir.c_str(); }
 const char *plat_data_root() { return nullptr; }
 const char *plat_app_root() { return nullptr; }
 void plat_get_drawable_size(int *w, int *h) { *w = 64; *h = 64; }
-void *plat_gl_context() {
-    if (g_ctx) return g_ctx;
-    if (!g_win) return nullptr;
-    g_ctx = SDL_GL_CreateContext(g_win);
-    if (g_ctx) SDL_GL_MakeCurrent(g_win, g_ctx);
-    return g_ctx;
+static thread_local int t_gl_depth;
+int plat_gl_acquire() {
+    if (t_gl_depth > 0) { t_gl_depth++; return 0; }
+    if (!g_ctx) {
+        if (!g_win) return -1;
+        g_ctx = SDL_GL_CreateContext(g_win);
+        if (!g_ctx) return -1;
+    }
+    if (SDL_GL_MakeCurrent(g_win, g_ctx) != 0) return -1;
+    t_gl_depth = 1;
+    return 0;
 }
+void plat_gl_release() {
+    if (t_gl_depth > 0 && --t_gl_depth == 0) SDL_GL_MakeCurrent(g_win, nullptr);
+}
+void *plat_gl_context() { return plat_gl_acquire() == 0 ? g_ctx : nullptr; }
 void *plat_gl_getproc(const char *name) { return (void *)SDL_GL_GetProcAddress(name); }
 void plat_gl_swap() {}
 

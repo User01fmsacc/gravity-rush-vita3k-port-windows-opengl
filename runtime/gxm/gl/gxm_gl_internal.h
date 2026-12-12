@@ -26,6 +26,15 @@ struct GlS {
 extern GlS &GL;
 extern std::recursive_mutex g_be_mu;   /* GL backend caches are shared: held during every scene/draw call */
 
+/* Makes the shared WGL context current on this thread for the duration of a backend call.
+ * Declare after the g_be_mu lock so release happens before the lock is dropped. */
+struct GlCurrent {
+    GlCurrent() { plat_gl_acquire(); }
+    ~GlCurrent() { plat_gl_release(); }
+    GlCurrent(const GlCurrent &) = delete;
+    GlCurrent &operator=(const GlCurrent &) = delete;
+};
+
 /* draw side (gxm_gl_draw.cpp) */
 GlRImg *gl_find_target(uint32_t key);
 bool gl_present_fb(const DisplayFB &fb);

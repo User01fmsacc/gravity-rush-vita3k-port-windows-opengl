@@ -145,20 +145,18 @@ jobs:
           Write-Host "GL shaders: $($manifest.count) total, $($manifest.translated) translated"
 
       - name: Configure and build grport (OpenGL)
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $gen = $env:GAME_GEN -replace '\\','/'
-          cmake -S . -B build-gl -G Ninja `
-            -DCMAKE_C_COMPILER=C:/msys64/mingw64/bin/gcc.exe `
-            -DCMAKE_CXX_COMPILER=C:/msys64/mingw64/bin/g++.exe `
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
-            -DGR_RENDERER=gl -DGR_GEN_DIR=$gen -DGR_MAX_GEN_JOBS=2 `
+          set -e
+          gen=$(cygpath -w "$GAME_GEN")
+          cmake -S . -B build-gl -G Ninja \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGR_RENDERER=gl -DGR_GEN_DIR="$gen" -DGR_MAX_GEN_JOBS=2 \
             -DGR_BUILD_DESKTOP=ON -DGR_ENABLE_MEDIA=ON
-          if ($LASTEXITCODE) { throw 'cmake configure failed' }
           cmake --build build-gl --target grport -j 4
-          if ($LASTEXITCODE) { throw 'grport build failed' }
-          if (-not (Test-Path build-gl/grport.exe)) { throw 'grport.exe missing' }
+          test -f build-gl/grport.exe
 
       - name: Package encrypted private artifact
         shell: pwsh

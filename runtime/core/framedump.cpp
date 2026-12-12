@@ -47,6 +47,7 @@ static bool write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_
 
 static std::vector<double> g_times; static size_t g_next; static int g_inited, g_stats;
 static uint64_t g_frames, g_stat_t;
+static char g_all_tag[24];   /* prefix for GR_DUMP_SURFACES dumps scheduled by GR_DUMP_FRAMES */
 static void dump_frame(uint32_t base, const char *tag);
 extern "C" void framedump_all_surfaces(void);
 static void log_scene_stats(void);
@@ -82,6 +83,11 @@ static void ov_SetFrameBuf(GuestCtx *c) {
     if (base && g_next < g_times.size() && t >= g_times[g_next]) {
         char tag[32]; snprintf(tag, sizeof tag, "t%05.1fs", t); g_next++;
         dump_frame(base, tag);
+        if (getenv("GR_DUMP_SURFACES")) {
+            snprintf(g_all_tag, sizeof g_all_tag, "t%05.1fs_", t);
+            framedump_all_surfaces();
+            g_all_tag[0] = 0;
+        }
     } else if (base && g_stats && rt_time_us() - g_stat_t > 1000000) {
         g_stat_t = rt_time_us();
         RT_LOGI("frames: %llu", (unsigned long long)g_frames);
@@ -123,7 +129,10 @@ static void log_scene_stats(void) {
     RT_LOGI("scenes/draws per color surface:%s", b);
 }
 extern "C" void framedump_all_surfaces(void) {
-    for (int i = 0; i < g_nsurf; i++) { char tag[48]; snprintf(tag, sizeof tag, "surf_%08x", g_surf[i]); dump_frame(g_surf[i], getenv("GR_DUMP_SURFACES") ? tag : nullptr); }
+    for (int i = 0; i < g_nsurf; i++) {
+        char tag[64]; snprintf(tag, sizeof tag, "%ssurf_%08x", g_all_tag, g_surf[i]);
+        dump_frame(g_surf[i], getenv("GR_DUMP_SURFACES") ? tag : nullptr);
+    }
 }
 extern "C" const RtExport rt_exports_core_framedump[] = {
     { NID_sceDisplaySetFrameBuf, "sceDisplaySetFrameBuf", ov_SetFrameBuf },

@@ -1,5 +1,6 @@
 corpus/
 out/
+out_gl/
 __pycache__/
 .listing.txt
 .sources.json

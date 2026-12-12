@@ -150,3 +150,33 @@ checked in as `.spv`); use them as templates for what a translated module should
 * Device paths (logged at start: "framebuffer fetch path: ..."): **A** VK_EXT/ARM_rasterization_order_attachment_access when the device exposes it
   (Adreno/Mali): subpass flag + colour-blend flag, no barriers. **B** otherwise (e.g. NVIDIA): subpass self-dependency + a by-region
   memory barrier before every fb_fetch draw. Env `GXM_FBFETCH=B` forces B. Path A has not been run on a device yet (only B tested on an RTX 3060).
+
+## 11. OpenGL target (`shadertool/build_all.py --target gl`)
+
+Status: v1 (Phase 2). These are the only differences from the Vulkan modules above; the GXP decoding, register
+semantics, varying locations, attribute packing, reflection JSON and depth transform are identical. Offline output is
+`shadertool/out_gl/<hash>.{vert,frag}.glsl`, GLSL `#version 430 core`, one file per GXP program.
+The reflection sidecar is the existing `out/<hash>.json` (the GL target does not rewrite it); the runtime reuses it.
+
+* No descriptor sets and no push constants.
+  ```glsl
+  layout(std430, binding = 0) readonly buffer GxmRing { uvec4 ring[]; };   // same ring; SSBO (GL 4.3)
+  layout(binding = U)      uniform sampler2D   texU;   // fragment units 0..15
+  layout(binding = 16 + U) uniform sampler2D   texU;   // vertex units 0..15
+  uniform uint ub_base[16]; uniform vec4 fb; uniform vec4 zv; [uniform vec4 yv;]
+  ```
+  The default-block uniforms carry exactly the bytes/semantics of §2 `GxmPC`; the runtime sets them per draw with
+  `glUniform*` (it must use the `-1` location of unused fields as usual). `yv` is declared only for fragment programs
+  with `uses_fragpos` (same condition as the Vulkan `GxmPC`).
+* Vertex/instance index: `gl_VertexID` / `gl_InstanceID` (runtime draws with `baseVertex = 0`).
+* Framebuffer fetch (§10): `fb_fetch` programs declare
+  ```glsl
+  layout(binding = 64) uniform sampler2D fb_tex;   // reserved GL binding for the destination colour
+  ```
+  and the prologue reads `texelFetch(fb_tex, ivec2(gl_FragCoord.xy), 0)`. This is the texture-barrier path (no
+  `sampler2D`/`subpassInput`; Fermi has no interlock). The runtime binds the current colour target to texture unit 64
+  and inserts `glTextureBarrier` (or ping-pongs) where Vulkan used the input attachment. Binding 64 is reserved and
+  never used for a GXP sampler (fragment uses 0..15, vertex 16..31).
+* Clip control / Y flip are runtime state (Phase 3), not emitted in the shader: the same `z' = (zv.x + zv.y * z/w) * w`
+  is written, with a positive-height viewport and `glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE)` on GL 4.5.
+

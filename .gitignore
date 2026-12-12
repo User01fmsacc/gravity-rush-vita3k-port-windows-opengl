@@ -17,6 +17,7 @@ meta/bakeoff/
 meta/shots/
 shadertool/corpus/
 shadertool/out/
+shadertool/out_gl/
 # user's game data / Vita filesystem
 vita/
 ux0/

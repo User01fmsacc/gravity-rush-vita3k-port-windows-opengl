@@ -1,6 +1,7 @@
 """Offline translation of the whole corpus.
-usage: python build_all.py [-j N] [--no-opt]
-  corpus/<hash>.gxp  ->  out/<hash>.spv  out/<hash>.json  out/glsl/<hash>.<stage>.glsl  out/manifest.json"""
+usage: python build_all.py [--target vulkan|gl] [--no-opt]
+  corpus/<hash>.gxp  ->  out/<hash>.spv  out/<hash>.json  out/glsl/<hash>.<stage>.glsl  out/manifest.json   (vulkan, default)
+  corpus/<hash>.gxp  ->  out_gl/<hash>.<vert|frag>.glsl  out_gl/manifest.json                               (--target gl)"""
 import glob, json, os, subprocess, sys, hashlib, concurrent.futures as cf, time
 import program, gxp as G
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,8 +40,68 @@ def one(path, opt=True):
     return rec
 
 
+def one_gl(path):
+    """Emit GLSL 430 core for the OpenGL backend (no SPIR-V / JSON sidecar; reuse out/<hash>.json)."""
+    h = os.path.basename(path)[:-4]
+    gb = open(path, 'rb').read()
+    rec = dict(hash=h, ok=False)
+    try:
+        src, refl = program.translate(gb, 'gl')
+    except Exception as e:
+        rec['error'] = f'{type(e).__name__}: {e}'
+        return rec
+    stage = refl['stage']
+    ext = 'vert' if stage == 'vertex' else 'frag'
+    os.makedirs(f'{HERE}/out_gl', exist_ok=True)
+    gl = f'{HERE}/out_gl/{h}.{ext}.glsl'
+    open(gl, 'w').write(src)
+    rec['glsl'] = os.path.basename(gl)
+    # Best-effort offline check with glslang's OpenGL SPIR-V path; authoritative
+    # compilation is on the target driver (plan Phase 2 acceptance).
+    if os.path.isfile(GLSLANG):
+        tmp = f'{HERE}/out_gl/{h}.{ext}.spv'
+        r = subprocess.run([GLSLANG, '-G', '-S', ext, '-o', tmp, gl], capture_output=True, text=True)
+        try: os.remove(tmp)
+        except OSError: pass
+        if r.returncode != 0:
+            rec['error'] = 'glslang -G: ' + (r.stdout + r.stderr)[:400]
+            return rec
+    rec.update(ok=True, stage=stage)
+    return rec
+
+
+def run_gl():
+    files = sorted(glob.glob(f'{HERE}/corpus/*.gxp'))
+    idx = {x['hash']: x for x in json.load(open(f'{HERE}/corpus/index.json'))}
+    recs = []
+    with cf.ThreadPoolExecutor(8) as ex:
+        for r in ex.map(one_gl, files): recs.append(r)
+    man = []
+    for r in recs:
+        e = dict(idx.get(r['hash'], {}))
+        e.update(r)
+        man.append(e)
+    os.makedirs(f'{HERE}/out_gl', exist_ok=True)
+    json.dump(dict(format_version=FORMAT_VERSION, count=len(man), translated=sum(1 for r in recs if r['ok']), shaders=man),
+              open(f'{HERE}/out_gl/manifest.json', 'w'), indent=1)
+    print(f'{sum(1 for r in recs if r["ok"])}/{len(recs)} shaders translated to GLSL 430')
+    for r in recs:
+        if not r['ok']: print('FAIL', r['hash'], r.get('error', '')[:200])
+
+
 def main():
-    opt = '--no-opt' not in sys.argv
+    argv = sys.argv[1:]
+    target = 'vulkan'
+    if '--target' in argv:
+        i = argv.index('--target')
+        if i + 1 >= len(argv) or argv[i + 1] not in ('vulkan', 'gl'):
+            print('usage: python build_all.py [--target vulkan|gl] [--no-opt]')
+            return 2
+        target = argv[i + 1]
+    if target == 'gl':
+        run_gl()
+        return 0
+    opt = '--no-opt' not in argv
     t0 = time.time()
     files = sorted(glob.glob(f'{HERE}/corpus/*.gxp'))
     idx = {x['hash']: x for x in json.load(open(f'{HERE}/corpus/index.json'))}
@@ -61,4 +122,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

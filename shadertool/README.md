@@ -5,11 +5,12 @@ Nothing is compiled at runtime. Every shader the game ships is translated offlin
 USSE ISA, and some of its data is incorporated: the USSE bit patterns and field names (`usse_isa.py`), the constant tables
 (`consts.py`, credit to motoharu) and the GXP header field names (`gxp.py`). These files carry Vita3K attribution; the
 rest is original code. See `THIRD_PARTY_NOTICES.md`.
-Game-derived data (`corpus/`, `out/`) is git-ignored and must never be committed.
+Game-derived data (`corpus/`, `out/`, `out_gl/`) is git-ignored and must never be committed.
 
 ```
 python scan.py  <Gravite.psarc> <eboot.bin.elf>   # 1. collect GXP blobs      -> corpus/<hash>.gxp, corpus/index.json
 python build_all.py [--no-opt]                    # 2. translate + validate   -> out/<hash>.spv, out/<hash>.json, out/manifest.json
+python build_all.py --target gl [--no-opt]        # 2b. OpenGL 4.4 backend     -> out_gl/<hash>.{vert,frag}.glsl, out_gl/manifest.json
 python cmp_dsm.py                                 # optional: operand-level check against Vita3K .dsm logs
 python lint_rbw.py                                # optional: read-before-write lint over all programs
 python psarc.py list|extract <archive> [dir]      # PSARC extractor (zlib/stored blocks), tools only
@@ -101,6 +102,15 @@ the current colour attachment as an input attachment at `set 1 / binding 32` for
 VK_EXT_rasterization_order_attachment_access or a self-dependency + barrier) and turn fixed-function blending off.
 Programs with `fb_fetch: false` are plain.
 
+### OpenGL target (`--target gl`)
+Same GXP decoding and reflection JSON, emitted as GLSL `#version 430 core` into `out_gl/` for the OpenGL backend.
+Differences from the Vulkan module: the uniform ring is `layout(std430, binding = 0)`; samplers use
+`layout(binding = N)` (fragment 0..15, vertex 16..31) with no descriptor sets; the `GxmPC` push constant becomes
+default-block uniforms `ub_base[16], fb, zv[, yv]` set per draw; `gl_VertexIndex/InstanceIndex` become
+`gl_VertexID/gl_InstanceID`; `fb_fetch` reads a `sampler2D fb_tex` at reserved binding 64 with
+`texelFetch(fb_tex, ivec2(gl_FragCoord.xy), 0)` (texture-barrier path, no `subpassInput`). See SHADER_ABI.md §11.
+Offline `glslang -G` is a best-effort check; the authoritative compile is on the target driver.
+
 ## 5. Cache format
 `out/` (all keyed by the 16-hex-digit FNV hash):
 
@@ -110,6 +120,9 @@ Programs with `fb_fetch: false` are plain.
 | `<hash>.json` | reflection (above), `format_version` = 1 |
 | `manifest.json` | `{format_version, count, translated, shaders:[{hash, stage, size, n_instr, vaddrs, sources, ok, spirv_size, error?}]}` |
 | `glsl/<hash>.{vert,frag}.glsl` | generated GLSL (debug aid; not needed at runtime) |
+
+`--target gl` instead writes `out_gl/<hash>.{vert,frag}.glsl` (GLSL 430 core) and `out_gl/manifest.json`; it reuses
+`out/<hash>.json` for reflection and produces no SPIR-V.
 
 `corpus/<hash>.gxp` are the extracted blobs (needed only to rebuild).
 

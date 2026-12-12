@@ -1,0 +1,96 @@
+name: Renderer compile (Windows + Linux)
+
+# Compile-only gate for the renderer seam work (plan.md Phase 1+).
+# No game dump is required: the desktop target links the empty function-table
+# stub, so this proves the code compiles and links, not that the game runs.
+# We cannot test the real GPU here (no Vulkan-capable runner), so gxm_test is
+# not executed; run it on the target machine instead.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'runtime/gxm/**'
+      - 'desktop/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/renderer-compile.yml'
+  pull_request:
+    paths:
+      - 'runtime/gxm/**'
+      - 'desktop/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/renderer-compile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renderer-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-rt-gxm:
+    name: Linux build of rt_gxm (Vulkan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install tools and pinned renderer deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++ cmake
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/zeux/volk.git third_party/volk
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
+      - name: Configure (Vulkan backend, gxm only)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGR_BUILD_DESKTOP=OFF -DGR_ENABLE_MEDIA=OFF -DGR_ENABLE_INPUT=OFF \
+            -DGR_RENDERER=vulkan
+      - name: Build rt_gxm
+        run: cmake --build build --target rt_gxm
+
+  windows-grport:
+    name: Windows MinGW build of grport (Vulkan)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install MinGW-w64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+      - name: Fetch pinned renderer deps
+        run: |
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/zeux/volk.git third_party/volk
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
+      - name: Fetch SDL2 2.32.10 MinGW development files
+        run: |
+          curl -fsSL -o /tmp/SDL2.tar.gz \
+            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+          echo "83a5d74012311edc3c0d40ea6faecbe57ad692aa033fa5dc273cc937e3938ff2  /tmp/SDL2.tar.gz" | sha256sum -c -
+          mkdir -p third_party/SDL2-2.32.10
+          tar -xzf /tmp/SDL2.tar.gz -C third_party/SDL2-2.32.10 --strip-components=1
+          test -f third_party/SDL2-2.32.10/x86_64-w64-mingw32/include/SDL2/SDL.h
+      - name: Configure (Vulkan backend, empty function-table stub)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGR_RENDERER=vulkan -DGR_MAX_GEN_JOBS=2 -DGR_ENABLE_MEDIA=OFF
+      - name: Build grport
+        run: cmake --build build --target grport

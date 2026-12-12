@@ -311,6 +311,7 @@ enum {
     X(glReadPixels, void, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *), 0) \
     X(glFinish, void, (void), 0) \
     X(glFlush, void, (void), 0) \
+    X(glTextureBarrier, void, (void), 1) \
     X(glCreateShader, GLuint, (GLenum), 0) \
     X(glShaderSource, void, (GLuint, GLsizei, const GLchar *const *, const GLint *), 0) \
     X(glCompileShader, void, (GLuint), 0) \

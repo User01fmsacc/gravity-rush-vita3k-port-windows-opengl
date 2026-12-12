@@ -206,6 +206,10 @@ jobs:
             objdump -p build-gl/grport.exe | grep 'DLL Name' >&2
             exit 1
           fi
+          # Remove DWARF debug info: the link is ~1 GB with it and only ~100 MB without.
+          # Function symbols stay in the symbol table, so crash addresses are still readable.
+          strip --strip-debug build-gl/grport.exe
+          ls -lh build-gl/grport.exe
         # Save compiled objects even when the build fails or the artifact step breaks.
       - name: Save ccache
         if: always()
@@ -227,7 +231,7 @@ jobs:
             '     grport.exe --app <PCSA00011> --eboot <eboot.bin.elf>',
             'Do not redistribute this archive or its contents.'
           ) | Set-Content "$env:RUNNER_TEMP/README-PRIVATE.txt"
-          7z a -t7z -mx=1 -p"$env:ARTIFACT_PASSWORD" -mhe=on "$env:RUNNER_TEMP/grport-gl-private.7z" `
+          7z a -t7z -mx=9 -p"$env:ARTIFACT_PASSWORD" -mhe=on "$env:RUNNER_TEMP/grport-gl-private.7z" `
             build-gl/grport.exe build-gl/SDL2.dll shadertool/out_gl "$env:RUNNER_TEMP/README-PRIVATE.txt" | Out-Null
           if ($LASTEXITCODE) { throw '7z packaging failed' }
         env:

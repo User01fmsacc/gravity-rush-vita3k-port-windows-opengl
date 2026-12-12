@@ -34,6 +34,7 @@ bool be_init(const SceGxmInitParamsHost &p) {
     const char *ver = (const char *)grgl::glGetString(grgl::GL_VERSION);
     const char *ren = (const char *)grgl::glGetString(grgl::GL_RENDERER);
     GXM_LOGI("OpenGL backend: %s / %s", ren ? ren : "?", ver ? ver : "?");
+    GXM_LOGI("GL texture barrier (ARB_texture_barrier): %s", grgl::glTextureBarrier ? "yes" : "no");
     {   /* plan.md Phase 0 gate: 16 + 16 SSBO blocks, GL 4.4 core, ARB_clip_control. */
         grgl::GLint v = 0, f = 0;
         grgl::glGetIntegerv(grgl::GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &v);

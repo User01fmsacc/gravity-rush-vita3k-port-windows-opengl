@@ -724,14 +724,17 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     if (p->yv >= 0) grgl::glUniform4f(p->yv, 0.0f, 0.0f, 0.0f, 0.0f);
 
     /* textures */
+    bool selfsample = fp_on && fprog->fb_fetch;   /* draw reads the surface it renders into */
     for (uint32_t i = 0; i < 16; i++) {
         if (fprog && ((fprog->tex_used >> i) & 1u)) {
             bool cube = (fprog->cube_mask >> i) & 1u;
+            if (c.ftex_set[i] && S.col) { TexInfo ti; tex_parse(c.ftex[i], ti); if (!cube && ti.data == S.col->key) selfsample = true; }
             TexBind b = c.ftex_set[i] ? resolve_tex(c.ftex[i], cube) : TexBind{ GL.dummy, cube };
             bind_unit(i, b.tex, b.cube);
         }
         if (vprog && ((vprog->tex_used >> i) & 1u)) {
             bool cube = (vprog->cube_mask >> i) & 1u;
+            if (c.vtex_set[i] && S.col) { TexInfo ti; tex_parse(c.vtex[i], ti); if (!cube && ti.data == S.col->key) selfsample = true; }
             TexBind b = c.vtex_set[i] ? resolve_tex(c.vtex[i], cube) : TexBind{ GL.dummy, cube };
             bind_unit(16 + i, b.tex, b.cube);
         }
@@ -843,6 +846,20 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
                                   blend_factor(bl.alpha_src), blend_factor(bl.alpha_dst));
         grgl::glBlendEquationSeparate(blend_op(bl.color_func), blend_op(bl.alpha_func));
     } else grgl::glDisable(grgl::GL_BLEND);
+
+    /* framebuffer-fetch / render-target-as-texture: seq the reads before this draw's writes
+     * (ARB_texture_barrier; the Vulkan backend emulates the same with a render-pass split) */
+    if (selfsample) {
+        if (grgl::glTextureBarrier) grgl::glTextureBarrier();
+        else {
+            static bool warned;
+            if (!warned) { warned = true; GXM_LOGW("GL: texture barrier unavailable; feedback draws will be undefined"); }
+        }
+        if (env_on("GXM_GL_FEEDBACK_LOG", false))
+            GXM_LOGI("GL feedback draw vs=%016llx fs=%016llx fbf=%d tgt=0x%08x",
+                     (unsigned long long)vprog->hash, (unsigned long long)(fp_on ? fprog->hash : 0),
+                     (int)(fp_on && fprog->fb_fetch), S.col->key);
+    }
 
     grgl::GLenum mode = primitive(prim);
     grgl::GLenum itype = (idxfmt == GXM_INDEX_U32) ? grgl::GL_UNSIGNED_INT : grgl::GL_UNSIGNED_SHORT;

@@ -53,7 +53,7 @@ void  be_register_visibility(uint32_t buf);
 
 /* ---- shaders ---- */
 void  be_build_vertex_input(VertexProgram &vp, const uint8_t *attrs, uint32_t attr_count, const uint8_t *streams, uint32_t stream_count);
-VkShaderModule be_create_shader(const uint32_t *words, size_t bytes);
+VkShaderModule be_create_shader(const uint32_t *words, size_t bytes, uint64_t hash, bool fragment);
 extern const char *be_shader_dir();
 extern const uint32_t g_fallback_vs[], g_fallback_fs[];
 extern const size_t g_fallback_vs_size, g_fallback_fs_size;

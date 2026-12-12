@@ -32,6 +32,13 @@ void *plat_vk_get_instance_proc_addr(void);
 void plat_get_drawable_size(int *w, int *h);
 int  plat_surface_generation(void);   /* increments when the surface was lost/recreated (Android) */
 
+/* ---- OpenGL (GR_RENDERER=gl) ---- */
+/* Create and make current the host GL context (once); returns the context handle or NULL.
+ * plat_gl_getproc resolves GL entry points; plat_gl_swap presents the default framebuffer. */
+void *plat_gl_context(void);
+void *plat_gl_getproc(const char *name);
+void  plat_gl_swap(void);
+
 /* ---- input snapshot ---- */
 /* Vita button bits (SceCtrl) */
 enum {

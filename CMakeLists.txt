@@ -36,10 +36,9 @@ if(NOT GR_RENDERER MATCHES "^(vulkan|gl)$")
   message(FATAL_ERROR "GR_RENDERER must be 'vulkan' or 'gl' (got '${GR_RENDERER}')")
 endif()
 if(GR_RENDERER STREQUAL "gl")
-  # Fail loudly instead of silently producing a Vulkan build: there is no GL backend yet.
-  message(FATAL_ERROR "GR_RENDERER=gl is not implemented yet; see plan.md Phase 3. Use GR_RENDERER=vulkan.")
+  message(STATUS "renderer backend: gl (OpenGL 4.4+; shaders from shadertool/out_gl)")
+  add_compile_definitions(GR_RENDERER_GL=1)
 endif()
-message(STATUS "renderer backend: ${GR_RENDERER}")
 
 # Optional parallelism caps (default: none = full parallelism). If a build runs out of memory,
 # reconfigure with e.g. -DGR_MAX_JOBS=6 -DGR_MAX_GEN_JOBS=2.

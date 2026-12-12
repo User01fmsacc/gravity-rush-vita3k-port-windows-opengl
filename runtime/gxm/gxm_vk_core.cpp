@@ -177,7 +177,8 @@ VkImageView vkc_make_view(VkImage img, VkFormat fmt, VkImageViewType type, VkIma
     VkImageView v = VK_NULL_HANDLE; VKCHK(vkCreateImageView(V.dev, &vi, nullptr, &v)); return v;
 }
 
-VkShaderModule be_create_shader(const uint32_t *words, size_t bytes) {
+VkShaderModule be_create_shader(const uint32_t *words, size_t bytes, uint64_t hash, bool fragment) {
+    (void)hash; (void)fragment;
     if (!V.dev) return VK_NULL_HANDLE;
     VkShaderModuleCreateInfo ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; ci.codeSize = bytes; ci.pCode = words;
     VkShaderModule m = VK_NULL_HANDLE;

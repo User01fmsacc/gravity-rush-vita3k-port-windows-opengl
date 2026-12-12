@@ -109,16 +109,28 @@ Program *gxp_register(uint32_t guest_addr) {
         }
     }
 
-    /* SPIR-V module */
+    /* shader module */
     char name[64]; snprintf(name, sizeof name, "%016llx", (unsigned long long)pr->hash);
+#ifdef GR_RENDERER_GL
+    std::string path = std::string(be_shader_dir()) + "/" + name + (pr->fragment ? ".frag.glsl" : ".vert.glsl");
+    std::vector<uint8_t> code; GXM_LOGD("loading %s", path.c_str());
+    if (read_file(path, code) && !code.empty())
+        pr->module = be_create_shader((const uint32_t *)code.data(), code.size(), pr->hash, pr->fragment);
+#else
     std::string path = std::string(be_shader_dir()) + "/" + name + ".spv";
     std::vector<uint8_t> spv; GXM_LOGD("loading %s", path.c_str());
     if (read_file(path, spv) && spv.size() >= 20 && (spv.size() & 3) == 0) {
-        pr->module = be_create_shader((const uint32_t *)spv.data(), spv.size());
+        pr->module = be_create_shader((const uint32_t *)spv.data(), spv.size(), pr->hash, pr->fragment);
     }
+#endif
     {   /* reflection sidecar: fb_fetch (fragment) and the exact size of memory-read uniform buffers (skinning palettes etc., both stages) */
         std::vector<uint8_t> js;
-        if (read_file(std::string(be_shader_dir()) + "/" + name + ".json", js)) {
+        std::string jpath = std::string(be_shader_dir()) + "/" + name + ".json";
+        if (!read_file(jpath, js)) {   /* GL target writes .glsl into out_gl; the reflection JSON stays in out/ */
+            jpath = std::string(be_shader_dir()) + "/../out/" + name + ".json";
+            read_file(jpath, js);
+        }
+        if (!js.empty()) {
             std::string t((const char *)js.data(), js.size());
             if (pr->fragment) {
                 size_t k = t.find("\"fb_fetch\"");

@@ -24,7 +24,11 @@
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
+#if defined(GR_RENDERER_GL)
+#include <vulkan/vulkan.h>   /* types only (VkFormat/VkShaderModule); the GL backend does not use Vulkan */
+#else
 #include <volk.h>
+#endif
 
 #include "core/rt_export.h"
 #include "platform.h"

@@ -19,6 +19,9 @@
 
 static SDL_Window *g_win;
 static int g_has_vulkan;
+#ifdef GR_RENDERER_GL
+static SDL_GLContext g_gl_ctx;
+#endif
 static volatile int g_quit;
 static SDL_mutex *g_in_lock;
 static PlatInput g_in;
@@ -100,6 +103,17 @@ int desktop_init(const DesktopConfig *cfg) {
         goto fail;
     }
     cache_drawable_size();
+#elif defined(GR_RENDERER_GL)
+    /* OpenGL 4.4+ core context (plan.md Phase 3). The NVIDIA GT 525M driver
+     * exposes 4.6 core; asking for 4.4 accepts any newer context. */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    g_win = SDL_CreateWindow("Gravity Rush (native, OpenGL)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+                             SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (!g_win) { fprintf(stderr, "GL window failed: %s\n", SDL_GetError()); return -1; }
 #else
     g_win = SDL_CreateWindow("Gravity Rush (native)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -127,6 +141,9 @@ fail:
 
 void desktop_shutdown(void) {
     if (g_pad) SDL_GameControllerClose(g_pad);
+#ifdef GR_RENDERER_GL
+    if (g_gl_ctx) { SDL_GL_DeleteContext(g_gl_ctx); g_gl_ctx = NULL; }
+#endif
 #ifdef __APPLE__
     if (g_metal_view) SDL_Metal_DestroyView(g_metal_view);
 #endif
@@ -184,9 +201,41 @@ void plat_get_drawable_size(int *w, int *h) {
     SDL_UnlockMutex(g_in_lock);
 }
 #else
-void plat_get_drawable_size(int *w, int *h) { if (g_has_vulkan) SDL_Vulkan_GetDrawableSize(g_win, w, h); else SDL_GetWindowSize(g_win, w, h); }
+void plat_get_drawable_size(int *w, int *h) {
+#ifdef GR_RENDERER_GL
+    if (g_win) SDL_GL_GetDrawableSize(g_win, w, h); else { *w = *h = 0; }
+#else
+    if (g_has_vulkan) SDL_Vulkan_GetDrawableSize(g_win, w, h); else SDL_GetWindowSize(g_win, w, h);
+#endif
+}
 #endif
 int plat_surface_generation(void) { return 0; }
+
+/* ---- OpenGL ---- */
+#ifdef GR_RENDERER_GL
+void *plat_gl_context(void) {
+    if (g_gl_ctx) return g_gl_ctx;
+    if (!g_win) return NULL;
+    g_gl_ctx = SDL_GL_CreateContext(g_win);
+    if (!g_gl_ctx) {
+        fprintf(stderr, "SDL_GL_CreateContext failed: %s\n", SDL_GetError());
+        return NULL;
+    }
+    if (SDL_GL_MakeCurrent(g_win, g_gl_ctx) != 0) {
+        fprintf(stderr, "SDL_GL_MakeCurrent failed: %s\n", SDL_GetError());
+        SDL_GL_DeleteContext(g_gl_ctx); g_gl_ctx = NULL;
+        return NULL;
+    }
+    SDL_GL_SetSwapInterval(1);
+    return g_gl_ctx;
+}
+void *plat_gl_getproc(const char *name) { return (void *)SDL_GL_GetProcAddress(name); }
+void plat_gl_swap(void) { if (g_win) SDL_GL_SwapWindow(g_win); }
+#else
+void *plat_gl_context(void) { return NULL; }
+void *plat_gl_getproc(const char *name) { (void)name; return NULL; }
+void plat_gl_swap(void) {}
+#endif
 
 /* ---- input ---- */
 static uint8_t axis8(int v) { int r = 128 + v / 256; return (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r); }

@@ -56,8 +56,8 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-ccache
 
-      - name: Cache ccache
-        uses: actions/cache@v4
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-gl-${{ github.run_id }}
@@ -127,6 +127,7 @@ jobs:
           rm -f "$RUNNER_TEMP/game.pkg" "$RUNNER_TEMP/license.bin" "$RUNNER_TEMP/keys.grkeys"
 
       - name: Validate imported layout
+        id: layout
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -136,24 +137,51 @@ jobs:
           $argsTxt = Get-ChildItem $game -Recurse -Filter args.txt | Select-Object -First 1
           if (-not $elf -or -not $psarc -or -not $argsTxt) { throw 'imported layout incomplete' }
           "GAME_ELF=$($elf.FullName)" >> $env:GITHUB_ENV
+          $sha = (Get-FileHash $elf.FullName -Algorithm SHA256).Hash.ToLower()
+          "sha=$sha" >> $env:GITHUB_OUTPUT
           "GAME_APP=$($psarc.DirectoryName)" >> $env:GITHUB_ENV
           "GAME_GEN=$game/gen" >> $env:GITHUB_ENV
+
+      - name: Restore generated guest code and GL shaders
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/game/gen
+            shadertool/out_gl
+          key: glgen-${{ steps.layout.outputs.sha }}-${{ hashFiles('recomp/**', 'shadertool/*.py') }}-${{ github.run_id }}
+          restore-keys: |
+            glgen-${{ steps.layout.outputs.sha }}-${{ hashFiles('recomp/**', 'shadertool/*.py') }}-
 
       - name: Generate guest code and GL shaders
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python recomp/main.py --elf "$env:GAME_ELF" --out "$env:GAME_GEN" --low-memory
-          if ($LASTEXITCODE) { throw 'recompiler failed' }
-          Push-Location shadertool
-          try {
-            python scan.py "$env:GAME_ELF"
-            if ($LASTEXITCODE) { throw 'shader scan failed' }
-            python build_all.py --target gl
-            if ($LASTEXITCODE) { throw 'GL shader build failed' }
-          } finally { Pop-Location }
+          if ((Test-Path "$env:GAME_GEN\recomp_stats.json") -and (Test-Path 'shadertool/out_gl/manifest.json')) {
+            Write-Host 'Restored generated guest code and GL shaders from cache'
+            "GEN_CACHED=1" >> $env:GITHUB_ENV
+          } else {
+            python recomp/main.py --elf "$env:GAME_ELF" --out "$env:GAME_GEN" --low-memory
+            if ($LASTEXITCODE) { throw 'recompiler failed' }
+            Push-Location shadertool
+            try {
+              python scan.py "$env:GAME_ELF"
+              if ($LASTEXITCODE) { throw 'shader scan failed' }
+              python build_all.py --target gl
+              if ($LASTEXITCODE) { throw 'GL shader build failed' }
+            } finally { Pop-Location }
+          }
           $manifest = Get-Content shadertool/out_gl/manifest.json -Raw | ConvertFrom-Json
           Write-Host "GL shaders: $($manifest.count) total, $($manifest.translated) translated"
+
+      - name: Save generated guest code and GL shaders
+        if: always() && env.GEN_CACHED != '1'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/game/gen
+            shadertool/out_gl
+          key: glgen-${{ steps.layout.outputs.sha }}-${{ hashFiles('recomp/**', 'shadertool/*.py') }}-${{ github.run_id }}
+        continue-on-error: true
 
       - name: Configure and build grport (OpenGL)
         shell: msys2 {0}
@@ -178,6 +206,14 @@ jobs:
             objdump -p build-gl/grport.exe | grep 'DLL Name' >&2
             exit 1
           fi
+        # Save compiled objects even when the build fails or the artifact step breaks.
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-gl-${{ github.run_id }}
+        continue-on-error: true
 
       - name: Package encrypted private artifact
         shell: pwsh

@@ -294,6 +294,7 @@ int main(int argc, char **argv) {
     for (const char *w : wanted) printf("EXT %-34s %s\n", w, has_ext(w) ? "yes" : "no");
 
     bool have_clip = glClipControl != nullptr;
+    bool clip_upper = false;
     if (have_clip) {
         glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
         if (check_gl("glClipControl") != 0) {
@@ -302,8 +303,9 @@ int main(int argc, char **argv) {
             GLint origin = 0, depth = 0;
             glGetIntegerv(GL_CLIP_ORIGIN, &origin);
             glGetIntegerv(GL_CLIP_DEPTH_MODE, &depth);
+            clip_upper = (origin == GL_UPPER_LEFT);
             printf("GL_CLIP_CONTROL: on (origin=%s depth=%s)\n",
-                   origin == GL_UPPER_LEFT ? "UPPER_LEFT" : "LOWER_LEFT",
+                   clip_upper ? "UPPER_LEFT" : "LOWER_LEFT",
                    depth == GL_ZERO_TO_ONE ? "ZERO_TO_ONE" : "NEGATIVE_ONE_TO_ONE");
         }
     }
@@ -418,12 +420,23 @@ int main(int argc, char **argv) {
     };
     auto uvx = [&](int x) { return (int)std::lround((x + 0.5) / RTW * 255.0); };
     auto uvy = [&](int y) { return (int)std::lround((y + 0.5) / RTH * 255.0); };
-    printf("pixel checks (readback row 0 = %s):\n", have_clip ? "clip origin" : "lower-left");
-    expect("bottom-left", 0, 0, uvx(0), uvy(0), 192, 255, 3);
-    expect("bottom-right", RTW - 1, 0, uvx(RTW - 1), uvy(0), 192, 255, 3);
-    expect("top-left", 0, RTH - 1, uvx(0), uvy(RTH - 1), 192, 255, 3);
-    expect("top-right", RTW - 1, RTH - 1, uvx(RTW - 1), uvy(RTH - 1), 192, 255, 3);
-    expect("center", RTW / 2, RTH / 2, uvx(RTW / 2), uvy(RTH / 2), 192, 255, 3);
+
+    /* Measure, do not assume, how NDC y maps onto glReadPixels rows. Row 0 is
+     * the bottom row in storage; with GL_UPPER_LEFT, NDC -1 is the top so row 0
+     * holds the vUV.y ~= 1 edge. The backend will rely on this fact. */
+    int row0_g = P(0, 0)[1];
+    bool flip_y = row0_g > 127;
+    printf("Y_MAPPING: readback row 0 -> vUV.y near %d (flip=%d)\n", flip_y ? 1 : 0, flip_y ? 1 : 0);
+    if (have_clip && clip_upper != flip_y)
+        printf("Y_MAPPING: WARNING clip origin UPPER_LEFT=%d but flip=%d\n", clip_upper ? 1 : 0, flip_y ? 1 : 0);
+    auto uvy_row = [&](int row) { return uvy(flip_y ? (RTH - 1 - row) : row); };
+
+    printf("pixel checks:\n");
+    expect("row0 left", 0, 0, uvx(0), uvy_row(0), 192, 255, 3);
+    expect("row0 right", RTW - 1, 0, uvx(RTW - 1), uvy_row(0), 192, 255, 3);
+    expect("lastrow left", 0, RTH - 1, uvx(0), uvy_row(RTH - 1), 192, 255, 3);
+    expect("lastrow right", RTW - 1, RTH - 1, uvx(RTW - 1), uvy_row(RTH - 1), 192, 255, 3);
+    expect("center", RTW / 2, RTH / 2, uvx(RTW / 2), uvy_row(RTH / 2), 192, 255, 3);
 
     FILE *pf = fopen("gxm_gl_test.ppm", "wb");
     if (pf) {

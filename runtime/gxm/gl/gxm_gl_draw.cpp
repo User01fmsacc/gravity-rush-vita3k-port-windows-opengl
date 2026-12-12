@@ -521,6 +521,8 @@ bool attr_gl(VkFormat f, GlAttrFmt *o) {
     }
 }
 
+}  // namespace
+
 void be_build_vertex_input(VertexProgram &vp, const uint8_t *attrs_guest_ptr, uint32_t attr_count, const uint8_t *streams_guest_ptr, uint32_t stream_count) {
     vp.binds.clear(); vp.attrs.clear(); vp.stream_count = stream_count;
     for (uint32_t i = 0; i < stream_count && i < GXM_MAX_STREAMS; i++) {
@@ -553,6 +555,8 @@ void be_build_vertex_input(VertexProgram &vp, const uint8_t *attrs_guest_ptr, ui
     }
     vp.binds = nb;
 }
+
+namespace {
 
 /* ------------------------------------------------------------------------------------------------ */
 /* state mapping                                                                                     */

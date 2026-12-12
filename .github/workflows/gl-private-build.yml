@@ -1,0 +1,190 @@
+name: Private GL grport build
+
+# Manual only. This job imports the owner's own PKG with a private key bundle,
+# compiles the generated guest code, and uploads an encrypted private artifact.
+# It is NOT part of the public release flow.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   GR_PKG_URL            direct download URL for PCSA00011_00 ....pkg
+#   GR_LICENSE_B64        base64 of the 512-byte work.bin (or a zRIF text file)
+#   GR_GRKEYS_B64         base64 of the local vita-import.grkeys bundle
+#   GR_ARTIFACT_PASSWORD  password for the encrypted 7z artifact
+# Optional:
+#   GR_PKG_SHA256         expected sha256 of the downloaded .pkg
+#
+# The key bundle and license are written only to the runner temp directory and
+# are deleted at the end of the job. Nothing is committed, cached, or released.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  private-gl-build:
+    name: Import, generate, and build grport (OpenGL)
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check required secrets
+        shell: pwsh
+        run: |
+          $missing = @()
+          foreach ($n in 'GR_PKG_URL','GR_LICENSE_B64','GR_GRKEYS_B64','GR_ARTIFACT_PASSWORD') {
+            if (-not [Environment]::GetEnvironmentVariable($n)) { $missing += $n }
+          }
+          if ($missing.Count) { throw "Missing repository secrets: $($missing -join ', ')" }
+        env:
+          GR_PKG_URL: ${{ secrets.GR_PKG_URL }}
+          GR_LICENSE_B64: ${{ secrets.GR_LICENSE_B64 }}
+          GR_GRKEYS_B64: ${{ secrets.GR_GRKEYS_B64 }}
+          GR_ARTIFACT_PASSWORD: ${{ secrets.GR_ARTIFACT_PASSWORD }}
+
+      - name: Install MinGW-w64 gcc
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check capstone==5.0.7
+
+      - name: Fetch SDL2, Vulkan-Headers, FAAD2, glslang
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP/SDL2.tar.gz" `
+            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+          if ((Get-FileHash "$env:RUNNER_TEMP/SDL2.tar.gz" -Algorithm SHA256).Hash.ToLower() -ne `
+              '83a5d74012311edc3c0d40ea6faecbe57ad692aa033fa5dc273cc937e3938ff2') { throw 'SDL2 hash mismatch' }
+          New-Item -ItemType Directory -Force third_party/SDL2-2.32.10 | Out-Null
+          tar -xzf "$env:RUNNER_TEMP/SDL2.tar.gz" -C third_party/SDL2-2.32.10 --strip-components=1
+          if (-not (Test-Path third_party/SDL2-2.32.10/x86_64-w64-mingw32/include/SDL2/SDL.h)) { throw 'SDL2 extract failed' }
+
+          git clone --depth 1 --branch vulkan-sdk-1.4.328.1 `
+            https://github.com/KhronosGroup/Vulkan-Headers.git third_party/Vulkan-Headers
+
+          pwsh -NoProfile -File tools/fetch_aac.ps1
+
+          curl.exe -fsSL --retry 3 -o "$env:RUNNER_TEMP/glslang.zip" `
+            https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip
+          7z x -y -o"$env:RUNNER_TEMP/glslang" "$env:RUNNER_TEMP/glslang.zip" | Out-Null
+          $g = Get-ChildItem "$env:RUNNER_TEMP/glslang" -Recurse -Filter glslang.exe | Select-Object -First 1
+          if (-not $g) { throw 'glslang.exe not found' }
+          "GLSLANG=$($g.FullName)" >> $env:GITHUB_ENV
+
+      - name: Download PKG, license, and key bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fL --retry 5 --retry-delay 3 -o "$env:RUNNER_TEMP/game.pkg" "$env:GR_PKG_URL"
+          if (-not (Test-Path "$env:RUNNER_TEMP/game.pkg")) { throw 'PKG download failed' }
+          if ($env:GR_PKG_SHA256) {
+            $got = (Get-FileHash "$env:RUNNER_TEMP/game.pkg" -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $env:GR_PKG_SHA256.ToLower()) { throw "PKG hash mismatch: $got" }
+          }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/license.bin", [Convert]::FromBase64String($env:GR_LICENSE_B64))
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/keys.grkeys", [Convert]::FromBase64String($env:GR_GRKEYS_B64))
+          $size = (Get-Item "$env:RUNNER_TEMP/game.pkg").Length
+          Write-Host "PKG $([math]::Round($size/1MB)) MB, license $((Get-Item "$env:RUNNER_TEMP/license.bin").Length) bytes"
+        env:
+          GR_PKG_URL: ${{ secrets.GR_PKG_URL }}
+          GR_PKG_SHA256: ${{ secrets.GR_PKG_SHA256 }}
+          GR_LICENSE_B64: ${{ secrets.GR_LICENSE_B64 }}
+          GR_GRKEYS_B64: ${{ secrets.GR_GRKEYS_B64 }}
+
+      - name: Build importer and decrypt the PKG
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build-tools | Out-Null
+          $gcc = 'C:\msys64\mingw64\bin\gcc.exe'
+          & $gcc -O2 -std=c11 -static -DGR_IMPORT_USER_KEYS=1 `
+            -I android/app/src/main/cpp/import `
+            android/tools/import_test.c `
+            android/app/src/main/cpp/import/gr_import.c `
+            android/app/src/main/cpp/import/gr_crypto.c `
+            -o build-tools/import_test.exe
+          if ($LASTEXITCODE) { throw 'importer build failed' }
+          $game = "$env:RUNNER_TEMP/game"
+          New-Item -ItemType Directory -Force $game | Out-Null
+          & .\build-tools\import_test.exe "$env:RUNNER_TEMP/game.pkg" "$env:RUNNER_TEMP/license.bin" $game "$env:RUNNER_TEMP/keys.grkeys"
+          if ($LASTEXITCODE) { throw "import failed: $LASTEXITCODE" }
+          Remove-Item -Force "$env:RUNNER_TEMP/game.pkg","$env:RUNNER_TEMP/license.bin","$env:RUNNER_TEMP/keys.grkeys"
+          $elf = Get-ChildItem $game -Recurse -Filter eboot.bin.elf | Select-Object -First 1
+          $psarc = Get-ChildItem $game -Recurse -Filter Gravite.psarc | Select-Object -First 1
+          $argsTxt = Get-ChildItem $game -Recurse -Filter args.txt | Select-Object -First 1
+          if (-not $elf -or -not $psarc -or -not $argsTxt) { throw 'imported layout incomplete' }
+          "GAME_ELF=$($elf.FullName)" >> $env:GITHUB_ENV
+          "GAME_APP=$($psarc.DirectoryName)" >> $env:GITHUB_ENV
+          "GAME_GEN=$game/gen" >> $env:GITHUB_ENV
+
+      - name: Generate guest code and GL shaders
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python recomp/main.py --elf "$env:GAME_ELF" --out "$env:GAME_GEN" --low-memory
+          if ($LASTEXITCODE) { throw 'recompiler failed' }
+          Push-Location shadertool
+          try {
+            python scan.py "$env:GAME_ELF"
+            if ($LASTEXITCODE) { throw 'shader scan failed' }
+            python build_all.py --target gl
+            if ($LASTEXITCODE) { throw 'GL shader build failed' }
+          } finally { Pop-Location }
+          $manifest = Get-Content shadertool/out_gl/manifest.json -Raw | ConvertFrom-Json
+          Write-Host "GL shaders: $($manifest.count) total, $($manifest.translated) translated"
+
+      - name: Configure and build grport (OpenGL)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gen = $env:GAME_GEN -replace '\\','/'
+          cmake -S . -B build-gl -G Ninja `
+            -DCMAKE_C_COMPILER=C:/msys64/mingw64/bin/gcc.exe `
+            -DCMAKE_CXX_COMPILER=C:/msys64/mingw64/bin/g++.exe `
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DGR_RENDERER=gl -DGR_GEN_DIR=$gen -DGR_MAX_GEN_JOBS=2 `
+            -DGR_BUILD_DESKTOP=ON -DGR_ENABLE_MEDIA=ON
+          if ($LASTEXITCODE) { throw 'cmake configure failed' }
+          cmake --build build-gl --target grport -j 4
+          if ($LASTEXITCODE) { throw 'grport build failed' }
+          if (-not (Test-Path build-gl/grport.exe)) { throw 'grport.exe missing' }
+
+      - name: Package encrypted private artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @(
+            'Private GL build of grport for an owned Gravity Rush dump.',
+            'Extract with the password you set in GR_ARTIFACT_PASSWORD.',
+            'Run: set GR_SHADER_DIR=<extracted>\out_gl',
+            '     grport.exe --app <PCSA00011> --eboot <eboot.bin.elf>',
+            'Do not redistribute this archive or its contents.'
+          ) | Set-Content "$env:RUNNER_TEMP/README-PRIVATE.txt"
+          7z a -t7z -mx=1 -p"$env:ARTIFACT_PASSWORD" -mhe=on "$env:RUNNER_TEMP/grport-gl-private.7z" `
+            build-gl/grport.exe build-gl/SDL2.dll shadertool/out_gl "$env:RUNNER_TEMP/README-PRIVATE.txt" | Out-Null
+          if ($LASTEXITCODE) { throw '7z packaging failed' }
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.GR_ARTIFACT_PASSWORD }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grport-gl-private
+          path: ${{ runner.temp }}/grport-gl-private.7z
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remove private inputs
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP/game","$env:RUNNER_TEMP/glslang" -ErrorAction SilentlyContinue
+          Remove-Item -Force "$env:RUNNER_TEMP/SDL2.tar.gz","$env:RUNNER_TEMP/glslang.zip","$env:RUNNER_TEMP/game.pkg","$env:RUNNER_TEMP/license.bin","$env:RUNNER_TEMP/keys.grkeys" -ErrorAction SilentlyContinue

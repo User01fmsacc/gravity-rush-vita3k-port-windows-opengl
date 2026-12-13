@@ -933,9 +933,9 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     } else grgl::glDisable(grgl::GL_SCISSOR_TEST);
 
     /* depth */
-    if (S.dep) {
+    if (S.dep && !env_on("GR_GL_NO_DEPTH", false)) {
         grgl::glEnable(grgl::GL_DEPTH_TEST);
-        grgl::glDepthFunc(compare_op((c.depth_func >> 22) & 7));
+        grgl::glDepthFunc(env_on("GR_GL_DEPTH_ALWAYS", false) ? grgl::GL_ALWAYS : compare_op((c.depth_func >> 22) & 7));
         grgl::glDepthMask((c.depth_write & GXM_DEPTH_WRITE_DISABLED) ? grgl::GL_FALSE : grgl::GL_TRUE);
     } else {
         grgl::glDisable(grgl::GL_DEPTH_TEST);
@@ -943,10 +943,11 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
     }
 
     /* cull */
-    if (c.cull == GXM_CULL_CW) { grgl::glEnable(grgl::GL_CULL_FACE); grgl::glCullFace(grgl::GL_BACK); }
+    grgl::glFrontFace(env_on("GR_GL_FLIPWIND", false) ? grgl::GL_CW : grgl::GL_CCW);
+    if (env_on("GR_GL_NOCULL", false)) grgl::glDisable(grgl::GL_CULL_FACE);
+    else if (c.cull == GXM_CULL_CW) { grgl::glEnable(grgl::GL_CULL_FACE); grgl::glCullFace(grgl::GL_BACK); }
     else if (c.cull == GXM_CULL_CCW) { grgl::glEnable(grgl::GL_CULL_FACE); grgl::glCullFace(grgl::GL_FRONT); }
     else grgl::glDisable(grgl::GL_CULL_FACE);
-    grgl::glFrontFace(grgl::GL_CCW);
 
     /* blend + color mask */
     const BlendInfo &bl = fp->blend;

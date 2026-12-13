@@ -330,6 +330,21 @@ GlTex *texture_get(const TexInfo &t) {
 
     TexImage img;
     if (!tex_decode(t, img, true)) return nullptr;
+    if (env_on("GXM_GL_TEXSTAT", false) && img.fmt == VK_FORMAT_R8G8B8A8_UNORM && !img.lw.empty()) {
+        static std::unordered_map<uint32_t, int> seen;
+        if (seen[t.data]++ < 1) {
+            uint32_t w0 = img.lw[0], h0 = img.lh[0];
+            const uint8_t *b = img.bytes.data() + img.offs[0];
+            double sr = 0, sg = 0, sb = 0; uint32_t mx = 0; size_t n = (size_t)w0 * h0;
+            for (size_t i = 0; i < n; i++) {
+                uint32_t r = b[i * 4], g = b[i * 4 + 1], bl = b[i * 4 + 2];
+                sr += r; sg += g; sb += bl;
+                if (r > mx) mx = r; if (g > mx) mx = g; if (bl > mx) mx = bl;
+            }
+            if (n) GXM_LOGI("GL texstat data=0x%08x fmt=%d %ux%u avg=%.1f,%.1f,%.1f max=%u",
+                            t.data, (int)t.base, w0, h0, sr / n, sg / n, sb / n, mx);
+        }
+    }
     grgl::GLenum internal, format, type;
     if (!vk_texture_format(img.fmt, &internal, &format, &type)) {
         GXM_LOGW("GL texture format %d unsupported", (int)img.fmt);
@@ -658,6 +673,22 @@ void upload_uniforms(Ctx &c, Program *vprog, Program *fprog, bool fp_on, GlProg 
         grgl::glBindBuffer(grgl::GL_SHADER_STORAGE_BUFFER, GL.ring);
         grgl::glBufferSubData(grgl::GL_SHADER_STORAGE_BUFFER, 0, (grgl::GLsizeiptr)off, GL.stage.data());
         grgl::glBindBufferBase(grgl::GL_SHADER_STORAGE_BUFFER, 0, GL.ring);
+    }
+    if (env_on("GXM_GL_UBDUMP", false) && fp_on) {
+        const char *fh = getenv("GXM_GL_UBDUMP_FS");
+        if (!fh || fprog->hash == strtoull(fh, nullptr, 16)) {
+            static int ucnt = 0;
+            if (ucnt++ < 4) {
+                for (int slot = 0; slot < 8; slot++) {
+                    uint32_t b = base[8 + slot];
+                    if (b == 0xFFFFFFFFu) continue;
+                    const uint32_t *w = (const uint32_t *)GL.stage.data() + (size_t)b * 4;
+                    GXM_LOGI("GL ubdump fs=%016llx slot=%d words=%u %08x %08x %08x %08x %08x %08x %08x %08x",
+                             (unsigned long long)fprog->hash, slot, fprog->ub_words[slot],
+                             w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                }
+            }
+        }
     }
     if (p->ub_base >= 0) grgl::glUniform1uiv(p->ub_base, 16, (const grgl::GLuint *)base);
 }

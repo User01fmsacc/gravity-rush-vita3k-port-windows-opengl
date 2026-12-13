@@ -330,6 +330,44 @@ GlTex *texture_get(const TexInfo &t) {
 
     TexImage img;
     if (!tex_decode(t, img, true)) return nullptr;
+    {
+        const char *dt = getenv("GR_DUMP_TEX");
+        if (dt && img.fmt == VK_FORMAT_R8G8B8A8_UNORM && !img.lw.empty()) {
+            static std::unordered_map<uint32_t, int> dseen;
+            bool want = (strcmp(dt, "all") == 0) || ((uint32_t)strtoul(dt, nullptr, 16) == t.data);
+            static int dtotal = 0;
+            if (want && img.lw[0] <= 512 && img.lh[0] <= 512 && dseen[t.data]++ < 1 && dtotal++ < 300) {
+                uint32_t w0 = img.lw[0], h0 = img.lh[0];
+                const uint8_t *b0 = img.bytes.data() + img.offs[0];
+                std::string dir = getenv("GR_DUMP_DIR") ? getenv("GR_DUMP_DIR") : ".";
+                char path[512];
+                snprintf(path, sizeof path, "%s/tex_%08x_%ux%u_fmt%d.bmp", dir.c_str(), t.data, w0, h0, (int)t.base);
+                FILE *fp = fopen(path, "wb");
+                if (fp) {
+                    uint32_t imgsz = w0 * h0 * 4, fsz = 54 + imgsz;
+                    uint8_t fh[54] = {0}; fh[0] = 'B'; fh[1] = 'M';
+                    memcpy(fh + 2, &fsz, 4); fh[10] = 54;
+                    uint32_t hdrsz = 40; memcpy(fh + 14, &hdrsz, 4);
+                    memcpy(fh + 18, &w0, 4); memcpy(fh + 22, &h0, 4);
+                    uint16_t planes = 1, bpp = 32;
+                    memcpy(fh + 26, &planes, 2); memcpy(fh + 28, &bpp, 2);
+                    memcpy(fh + 34, &imgsz, 4);
+                    fwrite(fh, 1, 54, fp);
+                    std::vector<uint8_t> row((size_t)w0 * 4);
+                    for (int y = (int)h0 - 1; y >= 0; y--) {
+                        const uint8_t *src = b0 + (size_t)y * w0 * 4;
+                        for (uint32_t x = 0; x < w0; x++) {
+                            row[x * 4 + 0] = src[x * 4 + 2]; row[x * 4 + 1] = src[x * 4 + 1];
+                            row[x * 4 + 2] = src[x * 4 + 0]; row[x * 4 + 3] = src[x * 4 + 3];
+                        }
+                        fwrite(row.data(), 1, row.size(), fp);
+                    }
+                    fclose(fp);
+                    GXM_LOGI("GL dt ex dumped %s", path);
+                }
+            }
+        }
+    }
     if (env_on("GXM_GL_TEXSTAT", false) && img.fmt == VK_FORMAT_R8G8B8A8_UNORM && !img.lw.empty()) {
         static std::unordered_map<uint32_t, int> seen;
         if (seen[t.data]++ < 1) {

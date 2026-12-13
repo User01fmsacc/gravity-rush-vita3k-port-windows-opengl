@@ -913,7 +913,10 @@ int be_draw(Ctx &c, uint32_t prim, uint32_t idxfmt, uint32_t index_data, uint32_
         const char *bn = getenv("GXM_GL_DRAWLOG_BUDGET");
         static int budget = 4000;
         if (bn) budget = atoi(bn);
-        if ((!only || S.col->key == only) && budget-- > 0) {
+        const char *an = getenv("GXM_GL_DRAWLOG_AFTER");
+        double after = an ? atof(an) : 0.0;
+        bool time_ok = (rt_time_us() / 1000000.0 >= after);
+        if (time_ok && (!only || S.col->key == only) && budget-- > 0) {
             uint32_t ta = 0, tb = 0, tc = 0, td = 0;
             if (fp_on) {
                 TexInfo ti;

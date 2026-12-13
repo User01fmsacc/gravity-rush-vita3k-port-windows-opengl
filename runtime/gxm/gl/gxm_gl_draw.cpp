@@ -323,6 +323,50 @@ grgl::GLenum addr_mode(uint32_t m) {
     }
 }
 
+/* Convert the first mip level of a decoded texture to a plain RGBA8 buffer for
+ * debug dumping/statistics. Most color formats already decode to RGBA8 (BC/PVRTC/
+ * RGBA8/RGB565), and gamma textures decode to RGBA8_SRGB, so those are memcpy. */
+std::vector<uint8_t> tex_level0_rgba8(const TexImage &img, uint32_t &ow, uint32_t &oh) {
+    ow = img.lw.empty() ? 0 : img.lw[0];
+    oh = img.lh.empty() ? 0 : img.lh[0];
+    size_t n = (size_t)ow * oh;
+    std::vector<uint8_t> out(n * 4, 255);
+    if (!n || img.offs.empty()) return out;
+    const uint8_t *b = img.bytes.data() + img.offs[0];
+    switch (img.fmt) {
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_SNORM:
+        memcpy(out.data(), b, n * 4); break;
+    case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_SNORM:
+        for (size_t i = 0; i < n; i++) out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = b[i]; break;
+    case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_SNORM:
+        for (size_t i = 0; i < n; i++) { out[i * 4] = b[i * 2]; out[i * 4 + 1] = b[i * 2 + 1]; out[i * 4 + 2] = 0; } break;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        for (size_t i = 0; i < n; i++) {
+            uint32_t v; memcpy(&v, b + i * 4, 4);
+            out[i * 4 + 0] = (uint8_t)((v & 1023) * 255 / 1023);
+            out[i * 4 + 1] = (uint8_t)(((v >> 10) & 1023) * 255 / 1023);
+            out[i * 4 + 2] = (uint8_t)(((v >> 20) & 1023) * 255 / 1023);
+            out[i * 4 + 3] = (uint8_t)(((v >> 30) & 3) * 255 / 3);
+        } break;
+    case VK_FORMAT_R16G16B16A16_UNORM:
+        for (size_t i = 0; i < n; i++) {
+            uint16_t q[4]; memcpy(q, b + i * 8, 8);
+            for (int c = 0; c < 4; c++) out[i * 4 + c] = (uint8_t)(q[c] >> 8);
+        } break;
+    default: {
+        uint32_t obpp = 4;
+        if (img.offs.size() > 1 && img.offs[1] > img.offs[0]) obpp = (uint32_t)((img.offs[1] - img.offs[0]) / n);
+        if (obpp == 0) obpp = 4;
+        for (size_t i = 0; i < n; i++) {
+            const uint8_t *p = b + i * obpp;
+            out[i * 4 + 0] = p[0]; out[i * 4 + 1] = obpp > 1 ? p[1] : p[0];
+            out[i * 4 + 2] = obpp > 2 ? p[2] : p[0]; out[i * 4 + 3] = obpp > 3 ? p[3] : 255;
+        } break;
+    }
+    }
+    return out;
+}
+
 GlTex *texture_get(const TexInfo &t) {
     uint64_t key = fnv64(t.cw, 16) ^ (tex_hash_guest(t) * 0x9E3779B97F4A7C15ull);
     auto it = s_texs.find(key);
@@ -332,16 +376,18 @@ GlTex *texture_get(const TexInfo &t) {
     if (!tex_decode(t, img, true)) return nullptr;
     {
         const char *dt = getenv("GR_DUMP_TEX");
-        if (dt && img.fmt == VK_FORMAT_R8G8B8A8_UNORM && !img.lw.empty()) {
+        if (dt && !img.lw.empty()) {
             static std::unordered_map<uint32_t, int> dseen;
             bool want = (strcmp(dt, "all") == 0) || ((uint32_t)strtoul(dt, nullptr, 16) == t.data);
             static int dtotal = 0;
-            if (want && img.lw[0] <= 512 && img.lh[0] <= 512 && dseen[t.data]++ < 1 && dtotal++ < 300) {
-                uint32_t w0 = img.lw[0], h0 = img.lh[0];
-                const uint8_t *b0 = img.bytes.data() + img.offs[0];
+            uint32_t w0 = img.lw[0], h0 = img.lh[0];
+            bool video = (w0 >= 700 && h0 >= 400);      /* skip the 720x416 opening-movie frames */
+            bool huge = (w0 > 1024 || h0 > 1024);
+            if (want && !video && !huge && dseen[t.data]++ < 1 && dtotal++ < 500) {
+                std::vector<uint8_t> rgba = tex_level0_rgba8(img, w0, h0);
                 std::string dir = getenv("GR_DUMP_DIR") ? getenv("GR_DUMP_DIR") : ".";
                 char path[512];
-                snprintf(path, sizeof path, "%s/tex_%08x_%ux%u_fmt%d.bmp", dir.c_str(), t.data, w0, h0, (int)t.base);
+                snprintf(path, sizeof path, "%s/tex_%08x_%ux%u_fmt%d_vk%d.bmp", dir.c_str(), t.data, w0, h0, (int)t.base, (int)img.fmt);
                 FILE *fp = fopen(path, "wb");
                 if (fp) {
                     uint32_t imgsz = w0 * h0 * 4, fsz = 54 + imgsz;
@@ -355,7 +401,7 @@ GlTex *texture_get(const TexInfo &t) {
                     fwrite(fh, 1, 54, fp);
                     std::vector<uint8_t> row((size_t)w0 * 4);
                     for (int y = (int)h0 - 1; y >= 0; y--) {
-                        const uint8_t *src = b0 + (size_t)y * w0 * 4;
+                        const uint8_t *src = rgba.data() + (size_t)y * w0 * 4;
                         for (uint32_t x = 0; x < w0; x++) {
                             row[x * 4 + 0] = src[x * 4 + 2]; row[x * 4 + 1] = src[x * 4 + 1];
                             row[x * 4 + 2] = src[x * 4 + 0]; row[x * 4 + 3] = src[x * 4 + 3];
@@ -368,19 +414,22 @@ GlTex *texture_get(const TexInfo &t) {
             }
         }
     }
-    if (env_on("GXM_GL_TEXSTAT", false) && img.fmt == VK_FORMAT_R8G8B8A8_UNORM && !img.lw.empty()) {
+    if (env_on("GXM_GL_TEXSTAT", false) && !img.lw.empty()) {
         static std::unordered_map<uint32_t, int> seen;
         if (seen[t.data]++ < 1) {
-            uint32_t w0 = img.lw[0], h0 = img.lh[0];
-            const uint8_t *b = img.bytes.data() + img.offs[0];
-            double sr = 0, sg = 0, sb = 0; uint32_t mx = 0; size_t n = (size_t)w0 * h0;
+            uint32_t w0, h0;
+            std::vector<uint8_t> rgba = tex_level0_rgba8(img, w0, h0);
+            size_t n = (size_t)w0 * h0;
+            double sr = 0, sg = 0, sb = 0; uint32_t mx = 0; bool colored = false;
             for (size_t i = 0; i < n; i++) {
-                uint32_t r = b[i * 4], g = b[i * 4 + 1], bl = b[i * 4 + 2];
+                uint32_t r = rgba[i * 4], g = rgba[i * 4 + 1], bl = rgba[i * 4 + 2];
                 sr += r; sg += g; sb += bl;
                 if (r > mx) mx = r; if (g > mx) mx = g; if (bl > mx) mx = bl;
+                uint32_t cmax = std::max(r, std::max(g, bl)), cmin = std::min(r, std::min(g, bl));
+                if (cmax - cmin > 24) colored = true;
             }
-            if (n) GXM_LOGI("GL texstat data=0x%08x fmt=%d %ux%u avg=%.1f,%.1f,%.1f max=%u",
-                            t.data, (int)t.base, w0, h0, sr / n, sg / n, sb / n, mx);
+            if (n) GXM_LOGI("GL texstat data=0x%08x fmt=%d vkfmt=%d %ux%u avg=%.1f,%.1f,%.1f max=%u colored=%d",
+                            t.data, (int)t.base, (int)img.fmt, w0, h0, sr / n, sg / n, sb / n, mx, colored ? 1 : 0);
         }
     }
     grgl::GLenum internal, format, type;
